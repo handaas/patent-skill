@@ -21,12 +21,21 @@ import copy
 import datetime as dt
 import json
 import pathlib
+import re
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from common import REPORT_BANNER, REPORT_TYPE, attach_pagination, call_tool_once, collect_detail_pages, paid_call_scope, json_dumps, load_json_file, print_json
 import mcp_client
 from semantic_review import prepare_draft
 from render_report import render_html, render_markdown, html_to_pdf
+from patent_fto_model import build_patent_fto_model
+from patent_cross_probe import probe_ip_counterparties
+from patent_forensics import build_patent_forensics, extract_ip_counterparties
+from patent_conclusions import synthesize_patent_conclusions
+from patent_hygiene import clean_patent_payload, summarize_hygiene
+from deliver_patent_workbook import build_patent_workbook
+from deliver_patent_diag import render_patent_diag_html
+from deliver_patent_fto_md import render_patent_fto_markdown
 
 SAMPLE_PATH = pathlib.Path(__file__).resolve().parent.parent / "assets" / "report.example.json"
 
@@ -34,6 +43,49 @@ SAMPLE_PATH = pathlib.Path(__file__).resolve().parent.parent / "assets" / "repor
 T_FUZZY = "patent_bigdata_fuzzy_search"
 T_SEARCH = "patent_bigdata_patent_search"
 T_STATS = "patent_bigdata_patent_stats"
+T_PLEDGE = "patent_bigdata_pledge_info"
+T_FEE = "patent_bigdata_fee_info"
+T_TRANSFER = "patent_bigdata_transfer_info"
+T_REJECTION = "patent_bigdata_rejection_info"
+
+
+def _available_tool_names() -> set[str]:
+    try:
+        if not mcp_client.get_connection_config():
+            return set()
+        return set(mcp_client.tool_names())
+    except Exception:
+        return set()
+
+
+def _safe_filename(name: str) -> str:
+    cleaned = re.sub(r'[\\/:*?"<>|\s]+', "_", str(name or "").strip()).strip("_")
+    return (cleaned or "目标企业")[:40]
+
+
+def generate_deliverables(payload: Dict[str, Any], out_dir: pathlib.Path) -> List[Dict[str, str]]:
+    """Produce 5-Sheet FTO Screening Excel, Tech Diagnostic HTML & FTO Memo MD."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    subject = payload.get("subject") or {}
+    core = payload.setdefault("core_analysis", {})
+    if "patent_fto" not in core:
+        core["patent_fto"] = build_patent_fto_model(
+            payload, dry_run=bool((payload.get("data_source") or {}).get("dry_run"))
+        )
+    safe_name = _safe_filename(str(subject.get("enterprise") or subject.get("match_raw") or "目标企业"))
+    xlsx_path = out_dir / f"专利布局与FTO初筛台账_{safe_name}.xlsx"
+    html_path = out_dir / f"专利技术图谱与法律状态看板_{safe_name}.html"
+    md_path = out_dir / f"专利FTO风险初筛简报_{safe_name}.md"
+    build_patent_workbook(payload, xlsx_path)
+    html_path.write_text(render_patent_diag_html(payload), encoding="utf-8")
+    md_path.write_text(render_patent_fto_markdown(payload), encoding="utf-8")
+    deliverables = [
+        {"kind": "xlsx", "title": "专利布局与FTO初筛台账（5-Sheet Excel）", "path": str(xlsx_path)},
+        {"kind": "diag_html", "title": "专利技术图谱与法律状态交互看板（HTML）", "path": str(html_path)},
+        {"kind": "fto_md", "title": "专利FTO风险初筛简报（Markdown）", "path": str(md_path)},
+    ]
+    payload["deliverables"] = deliverables
+    return deliverables
 
 
 # --------------------------------------------------------------------------- #
@@ -317,9 +369,11 @@ def build_caliber(subject: Mapping[str, Any]) -> Dict[str, Any]:
     data_scope = f"专利统计（企业整体口径）；专利检索明细（明细筛选：{detail_filter}）；申请/授权趋势、类型分布、状态分布"
     if products == ["企业模糊查询"]:
         data_scope = "仅执行企业模糊查询；主体未唯一确认，未调用专利统计或专利检索"
+    kw_labels = {"name": "企业名称", "socialCreditCode": "统一社会信用代码", "regNumber": "注册号", "nameId": "企业ID"}
+    kw_cn = kw_labels.get(str(subject.get("keywordType") or "name"), str(subject.get("keywordType") or "企业名称"))
     return {
         "match_target": subject.get("enterprise") or subject.get("match_raw"),
-        "match_type": f"专利统计按企业主体匹配（keywordType={subject.get('keywordType', 'name')}）；检索支持专利名称/申请号/申请人/代理机构",
+        "match_type": f"专利统计按企业主体匹配（匹配依据：{kw_cn}）；检索支持专利名称/申请号/申请人/代理机构",
         "data_scope": data_scope,
         "products": products,
         "limit": "数据来自专利公开数据库；少量字段可能存在更新延迟。",
@@ -818,7 +872,9 @@ def build_dry_run_payload(raw: str, keyword_type: str) -> Dict[str, Any]:
     subject = {**subject, "match_raw": raw, "keywordType": keyword_type}
     core = sample.get("core_analysis") or {}
     metrics = sample.get("metrics") or []
-    return apply_content_review(_assemble(subject, core, metrics, dry_run=True))
+    report = apply_content_review(_assemble(subject, core, metrics, dry_run=True))
+    report.setdefault("core_analysis", {})["patent_forensics"] = build_patent_forensics(report, dry_run=True)
+    return synthesize_patent_conclusions(report)
 
 
 # --------------------------------------------------------------------------- #
@@ -846,7 +902,7 @@ def _content_quality_report(core: Mapping[str, Any]) -> Dict[str, Any]:
         total = len(sections)
         populated = sum(1 for spec in sections if filled(ca.get(spec["key"])))
     else:
-        keys = [k for k in ca if k != "sections"]
+        keys = [k for k in ca if k not in ("sections", "patent_forensics")]
         total = max(1, len(keys))
         populated = sum(1 for key in keys if filled(ca.get(key)))
     return {
@@ -918,7 +974,17 @@ def apply_content_review(report: Mapping[str, Any]) -> Dict[str, Any]:
 
 
 @paid_call_scope
-def build_payload(raw: str, keyword_type: str, patent_type: Optional[str], page_size: int, max_pages: Optional[int] = 1) -> Dict[str, Any]:
+def build_payload(
+    raw: str,
+    keyword_type: str,
+    patent_type: Optional[str],
+    page_size: int,
+    max_pages: Optional[int] = 1,
+    *,
+    include_extended: bool = False,
+    deep_probe: bool = False,
+    probe_top: int = 10,
+) -> Dict[str, Any]:
     if isinstance(max_pages, bool) or not isinstance(max_pages, int) or max_pages < 1:
         raise ValueError("max_pages 必须为正整数")
     resolved = resolve_enterprise_name(raw)
@@ -936,14 +1002,74 @@ def build_payload(raw: str, keyword_type: str, patent_type: Optional[str], page_
     search = _collect_detail_pages(T_SEARCH, search_args, max_pages)
     search_total = _safe_total(search) if isinstance(search, dict) else None
 
+    pledge_raw = fee_raw = transfer_raw = rejection_raw = None
+    ext_products: List[Dict[str, str]] = []
+    if include_extended:
+        avail = _available_tool_names()
+        if T_PLEDGE in avail:
+            pledge_raw = _safe_call(T_PLEDGE, mk_args)
+            ext_products.append({"name": "专利质押", "product_id": "66d5b7e0537c3f61d646c37d"})
+        if T_FEE in avail:
+            fee_raw = _collect_detail_pages(T_FEE, {**mk_args, "pageIndex": 1, "pageSize": min(max(page_size, 1), 50)}, max_pages)
+            ext_products.append({"name": "专利缴费", "product_id": "66d5b7df537c3f61d646c21c"})
+        if T_TRANSFER in avail:
+            transfer_raw = _collect_detail_pages(T_TRANSFER, {**mk_args, "pageIndex": 1, "pageSize": min(max(page_size, 1), 50)}, max_pages)
+            ext_products.append({"name": "专利转让", "product_id": "66d5b7df537c3f61d646c25b"})
+        if T_REJECTION in avail:
+            rejection_raw = _safe_call(T_REJECTION, mk_args)
+            ext_products.append({"name": "专利驳回", "product_id": "66d5b7df537c3f61d646c26f"})
+
+    search, s_aud = clean_patent_payload(search, dataset="专利检索明细", key_fields=("applicationNo", "publicNo", "patentName"), date_fields=("applicationTime", "publicTime"))
+    hygiene_audits = [s_aud]
+    if pledge_raw is not None:
+        pledge_raw, pl_aud = clean_patent_payload(pledge_raw, dataset="专利质押", key_fields=("patentNo", "applicationNo", "pledgeDate"), date_fields=("pledgeDate", "registerDate"))
+        hygiene_audits.append(pl_aud)
+    if transfer_raw is not None:
+        transfer_raw, tr_aud = clean_patent_payload(transfer_raw, dataset="专利转让", key_fields=("applicationNo", "publicNo", "changeDate"), date_fields=("changeDate", "transferDate"))
+        hygiene_audits.append(tr_aud)
+    data_hygiene = summarize_hygiene(hygiene_audits)
+
     subject = build_subject(raw, resolved, keyword_type)
     subject["patentType"] = patent_type
     core = build_core_analysis(search, stats, enterprise, patent_type)
+    for ckey, raw_obj in (
+        ("pledge_records", pledge_raw),
+        ("fee_records", fee_raw),
+        ("transfer_records", transfer_raw),
+        ("rejection_records", rejection_raw),
+    ):
+        if raw_obj is not None and not _is_api_error(raw_obj):
+            core[ckey] = [r for r in _first_list(raw_obj) if isinstance(r, dict) and _has_evidence(r)]
+
     metrics = build_metrics(stats if isinstance(stats, dict) else {}, search_total, core)
     # --- Enterprise profile enrichment (from fuzzy_search) ---
     _enrich_metrics_with_profile(metrics, resolved.get("record") if isinstance(resolved, dict) else None)
     report = apply_content_review(_assemble(subject, core, metrics, dry_run=False))
-    return attach_pagination(report, {"专利检索明细": search})
+    probe_res: Optional[Dict[str, Any]] = None
+    if deep_probe and probe_top > 0:
+        raw_cps = extract_ip_counterparties(
+            enterprise,
+            report.get("core_analysis", {}).get("search_records") or [],
+            report.get("core_analysis", {}).get("transfer_records") or [],
+            report.get("core_analysis", {}).get("pledge_records") or [],
+        )
+        if raw_cps:
+            probe_res = probe_ip_counterparties(enterprise, raw_cps, max_entities=probe_top)
+    forensics = build_patent_forensics(
+        report, probe_result=probe_res, dry_run=False
+    )
+    forensics["deep_probe_enabled"] = bool(deep_probe)
+    report.setdefault("core_analysis", {})["patent_forensics"] = forensics
+    report.setdefault("data_source", {})["enabled_modules"] = {"deep_probe_enabled": bool(deep_probe)}
+    report["data_source"]["data_hygiene"] = data_hygiene
+    if ext_products:
+        report.setdefault("data_source", {}).setdefault("products", []).extend(ext_products)
+    paginated_map = {"专利检索明细": search}
+    if fee_raw is not None:
+        paginated_map["专利缴费明细"] = fee_raw
+    if transfer_raw is not None:
+        paginated_map["专利转让明细"] = transfer_raw
+    return attach_pagination(report, paginated_map)
 
 
 # --------------------------------------------------------------------------- #
@@ -961,22 +1087,51 @@ def main() -> None:
     parser.add_argument("--output", help="输出 JSON 路径；省略则打印到 stdout")
     parser.add_argument("--report-output", help="同时输出 HTML 报告（.html）与 Markdown 报告（.md）")
     parser.add_argument("--pdf-output", help="额外输出 PDF 报告（.pdf）；需要 Playwright + Chromium")
+    parser.add_argument("--basic-only", action="store_true", help="仅调用基础专利统计/检索，不探测质押/缴费/转让/驳回接口")
+    parser.add_argument("--probe-top", type=int, default=10, help="L4跨企业MCP深挖前N家联合申请人/受让人/质权人关联归属（默认10）")
+    parser.add_argument("--no-deep-probe", action="store_true", help="禁用L4知识产权相对方关联穿透（仅做本域L3质量/代理/年费分析）")
+    parser.add_argument("--no-deliverables", action="store_true", help="跳过生成专利FTO Excel、图谱HTML与FTO简报MD")
     args = parser.parse_args()
 
     if args.max_pages < 1:
         parser.error("--max-pages 必须为正整数")
     if args.dry_run:
         payload = build_dry_run_payload(args.enterprise, args.keyword_type)
+        deep_on = not args.no_deep_probe
+        payload.setdefault("data_source", {})["enabled_modules"] = {"deep_probe_enabled": deep_on}
+        if isinstance(payload.get("core_analysis", {}).get("patent_forensics"), dict):
+            payload["core_analysis"]["patent_forensics"]["deep_probe_enabled"] = deep_on
+            if not deep_on:
+                payload["core_analysis"]["patent_forensics"]["counterparty_matrix"] = []
     else:
-        payload = build_payload(args.enterprise, args.keyword_type, args.patent_type, args.page_size, args.max_pages)
+        payload = build_payload(
+            args.enterprise,
+            args.keyword_type,
+            args.patent_type,
+            args.page_size,
+            args.max_pages,
+            include_extended=not args.basic_only,
+            deep_probe=not args.no_deep_probe,
+            probe_top=max(0, args.probe_top),
+        )
 
+    payload = synthesize_patent_conclusions(payload)
     payload = prepare_draft(payload)
+
+    if not args.no_deliverables:
+        deliv_dir = None
+        if args.report_output:
+            deliv_dir = pathlib.Path(args.report_output).expanduser().parent
+        elif args.output:
+            deliv_dir = pathlib.Path(args.output).expanduser().parent
+        if deliv_dir is not None:
+            generate_deliverables(payload, deliv_dir)
 
     if args.output:
         out = pathlib.Path(args.output).expanduser()
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json_dumps(payload, pretty=True), encoding="utf-8")
-        print_json({"ok": True, "json": str(out), "dry_run": args.dry_run})
+        print_json({"ok": True, "json": str(out), "dry_run": args.dry_run, "deliverables": payload.get("deliverables", [])})
     else:
         print_json(payload)
 

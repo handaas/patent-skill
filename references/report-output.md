@@ -124,3 +124,16 @@ python scripts/render_report.py --input output/patent.json --output output/paten
 返回：JSON 路径、HTML 路径、Markdown 路径，以及企业全称映射与数据口径摘要。
 
 审校复核：完整保留有来源的摘要句子及采集层“数据缺口／主体解析受阻”提示；重审不得引用 `/core_analysis/ai_normalization` 等既有 AI 视图作为原始证据。HTML 与 Markdown 应使用一致的样本数量、趋势顺序及数据列，单元格中的竖线和换行不得破坏表格结构。
+
+<!-- DOMAIN_DELIVERABLES_REFOUT_DOC -->
+## 领域原生交付物契约
+
+除统一骨架报告外，`compose_*.py` 在 `prepare_draft()` 后与 `review_report.py` 在 `apply_review()` 后均会在同目录触发领域交付物渲染，并将元数据写入顶层 `deliverables` 列表（每项含 `kind` / `path` / `title`）：
+
+- **`专利布局与FTO初筛台账_<主体>.xlsx`**（`deliverables[].kind = "`xlsx`"`）：6-Sheet 专利台账（专利结构与FTO初筛总览 / 逐件检索与FTO核验 / 申请与授权年度趋势 / 法律状态与有效性分桶 / 质押转让缴费与驳回线索 / 专利质量护城河与权属关联穿透），含 FTO 结论下拉校验。
+- **`专利技术图谱与法律状态看板_<主体>.html`**（`deliverables[].kind = "`diag_html`"`）：纯离线交互专利技术图谱与 FTO 初筛看板（类型/有效性/年度申请趋势 + 授权结构与权属关联穿透表 + 明细过滤 + 静态 `<svg>` 保底），零外部 CDN。
+- **`专利FTO风险初筛简报_<主体>.md`**（`deliverables[].kind = "`fto_md`"`）：Markdown 专利 FTO 风险初筛简报（含第五部分深度质量护城河与权属相对方关联穿透）。
+
+- **开关与依赖**：需安装 `openpyxl`（及本机 Node.js 用于静态 SVG 预渲染）；支持 `--no-deliverables` 抑制交付件写入；`--basic-only` 关闭扩展 MCP 探测工具（`patent_bigdata_pledge_info`、`patent_bigdata_fee_info`、`patent_bigdata_transfer_info`、`patent_bigdata_rejection_info`）；`--probe-top 10` / `--no-deep-probe` 控制 L4 跨企业相对方穿透。
+- **离线与空值保底**：所有 Office 产物需通过 OOXML Schema 校验；所有 HTML 交付物零外部 CDN，稀疏/空数据回退渲染真实证据覆盖率仪表盘 `<svg>`，不编造业务数值。
+- **领域防幻觉底线**：公开专利字段初筛不构成正式 FTO 法律意见书；申请存量与授权存量属不同申请批次，禁止跨表相除推算授权率。

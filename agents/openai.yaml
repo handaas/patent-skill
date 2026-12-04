@@ -1,4 +1,4 @@
 interface:
-  display_name: "专利大数据报告"
-  short_description: "基于 HandaaS 专利大数据 MCP，生成专利统计 / 申请授权趋势 / 类型分布 / 状态分布 / 检索明细的专业 HTML / Markdown / JSON 报告。"
-  default_prompt: "使用 $patent-report 生成「企业名称」的专利大数据报告：自动补全企业全称，调用专利 MCP 工具，产出 HTML + Markdown + JSON 三件套。"
+  display_name: "企业专利布局与 FTO 风险初筛"
+  short_description: "基于专利大数据 MCP（含质押/缴费/转让/驳回），产出 5-Sheet FTO 初筛台账（.xlsx）、技术图谱看板（.html）、FTO 简报（.md）及基线报告。"
+  default_prompt: "使用 $patent-report 对「企业名称」做专利布局与 FTO 初筛，输出 5-Sheet 专利FTO初筛台账 Excel、技术图谱互动看板 HTML、FTO 简报 MD 及基线报告。"

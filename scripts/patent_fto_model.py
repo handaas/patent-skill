@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Patent Tech Portfolio, Legal Status & FTO Initial Screening model for patent-skill."""
+from __future__ import annotations
+
+import datetime as dt
+import re
+from typing import Any, Dict, List, Mapping, Optional
+
+
+def _s(v: Any, default: str = "-") -> str:
+    if v in (None, "", [], {}):
+        return default
+    t = " ".join(str(v).split())
+    return t or default
+
+
+def _i(v: Any) -> Optional[int]:
+    if v in (None, "", "-", "—", []) or isinstance(v, bool):
+        return None
+    if isinstance(v, int):
+        return v
+    if isinstance(v, float):
+        return int(v)
+    m = re.search(r"-?\d+", str(v).replace(",", ""))
+    return int(m.group()) if m else None
+
+
+def build_patent_fto_model(payload: Mapping[str, Any], *, dry_run: bool = False) -> Dict[str, Any]:
+    """Build patent stock, legal validity, and pledge/fee/transfer/rejection FTO screening model."""
+    subj = payload.get("subject") or {}
+    core = payload.get("core_analysis") or {}
+    canon = _s(subj.get("enterprise") or subj.get("match_raw"), "目标企业")
+    requires_confirm = bool(subj.get("requires_confirmation"))
+
+    stats_kv = dict(core.get("patent_stats") or {})
+    type_stat = [dict(r) for r in (core.get("type_stat") or []) if isinstance(r, Mapping)]
+    validity_stat = [dict(r) for r in (core.get("validity_stat") or []) if isinstance(r, Mapping)]
+    status_stat = [dict(r) for r in (core.get("status_stat") or []) if isinstance(r, Mapping)]
+    apply_trend = [dict(r) for r in (core.get("apply_trend") or []) if isinstance(r, Mapping)]
+    grant_trend = [dict(r) for r in (core.get("grant_trend") or []) if isinstance(r, Mapping)]
+    search_records = [dict(r) for r in (core.get("search_records") or []) if isinstance(r, Mapping)]
+
+    pledge_records = [dict(r) for r in (core.get("pledge_records") or []) if isinstance(r, Mapping)]
+    fee_records = [dict(r) for r in (core.get("fee_records") or []) if isinstance(r, Mapping)]
+    transfer_records = [dict(r) for r in (core.get("transfer_records") or []) if isinstance(r, Mapping)]
+    rejection_records = [dict(r) for r in (core.get("rejection_records") or []) if isinstance(r, Mapping)]
+
+    return {
+        "subject_name": canon,
+        "dry_run": dry_run,
+        "requires_confirmation": requires_confirm,
+        "generated_at": _s((payload.get("data_source") or {}).get("generated_at"), dt.datetime.now().strftime("%Y-%m-%d %H:%M")),
+        "fto_disclaimer": (
+            "本清单与诊断看板仅作公开专利存量、法律状态及质押/缴费/转让/驳回线索初筛，不构成正式 FTO（自由实施）法律意见书；"
+            "授权存量与申请存量口径对应不同申请批次，禁止直接相除推算“授权率/通过率”。"
+        ),
+        "stats_kv": stats_kv,
+        "type_stat": type_stat,
+        "validity_stat": validity_stat,
+        "status_stat": status_stat,
+        "apply_trend": apply_trend,
+        "grant_trend": grant_trend,
+        "search_records": search_records,
+        "pledge_records": pledge_records,
+        "fee_records": fee_records,
+        "transfer_records": transfer_records,
+        "rejection_records": rejection_records,
+        "ext_counts": [
+            {"dimension": "专利质押登记线索", "count": len(pledge_records)},
+            {"dimension": "专利缴费明细线索", "count": len(fee_records)},
+            {"dimension": "专利转让流转线索", "count": len(transfer_records)},
+            {"dimension": "专利驳回失效线索", "count": len(rejection_records)},
+        ],
+    }
