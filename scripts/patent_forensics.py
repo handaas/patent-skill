@@ -134,7 +134,7 @@ def _dry_run_patent_forensics(subject_name: str) -> Dict[str, Any]:
             },
         ],
         "probe_errors": [],
-        "methodology": "【样例演练】结合 L3 发明含金量与联合研发/代理集中度/质押失效核查，以及 L4 跨企业 MCP 对共研/受让/质权人内部集团归属与外部商业化区分。",
+        "methodology": "【样例演练】结合 L3 发明含金量与联合研发/代理集中度/质押失效核查，以及 L4 对共研/受让/质权人内部集团归属与外部商业化区分。",
     }
 
 
@@ -264,5 +264,5 @@ def build_patent_forensics(
         "lifecycle_risks": lifecycle_risks,
         "counterparty_matrix": cp_matrix,
         "probe_errors": list(probe_result.get("errors") or []),
-        "methodology": "结合 L3 发明授权结构占比（严守申请与授权分列口径）、共同申请与代理集中度、质押转让驳回画像，以及 L4 跨企业 MCP 对 IP 交易/共研方内部关联属性识别。",
+        "methodology": "结合 L3 发明授权结构占比（严守申请与授权分列口径）、共同申请与代理集中度、质押转让驳回画像，以及 L4 对 IP 交易/共研方内部关联属性识别。",
     }

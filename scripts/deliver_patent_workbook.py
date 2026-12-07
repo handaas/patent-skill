@@ -194,7 +194,7 @@ def build_patent_workbook(payload: Mapping[str, Any], output_path: str | pathlib
 
     # Sheet 5: 质押转让缴费与驳回线索
     ws5 = wb.create_sheet("质押转让缴费与驳回线索")
-    r = _banner(ws5, 5, f"{model['subject_name']} · 专利质押 / 年费 / 权属转让 / 驳回失效专项线索", "来自 patent-mcp-server 扩展接口实采记录。")
+    r = _banner(ws5, 5, f"{model['subject_name']} · 专利质押 / 年费 / 权属转让 / 驳回失效专项线索", "来自专利专项扩展数据实采记录。")
     ext_rows: List[List[Any]] = []
     for tag, items in (
         ("专利质押", model.get("pledge_records")),

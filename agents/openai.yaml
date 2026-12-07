@@ -1,4 +1,9 @@
 interface:
-  display_name: "企业专利布局与 FTO 风险初筛"
-  short_description: "基于专利大数据 MCP（含质押/缴费/转让/驳回），产出 5-Sheet FTO 初筛台账（.xlsx）、技术图谱看板（.html）、FTO 简报（.md）及基线报告。"
-  default_prompt: "使用 $patent-report 对「企业名称」做专利布局与 FTO 初筛，输出 5-Sheet 专利FTO初筛台账 Excel、技术图谱互动看板 HTML、FTO 简报 MD 及基线报告。"
+  display_name: "企业专利实力与 FTO 风险排查（V2）"
+  short_description: "V2 高质量交付物驱动：企业专利实力与 FTO 风险排查（单一旗舰双态看板 + 领域 Office + IM 速报 + A4 PDF）"
+  default_prompt: >-
+    严格执行 patent-skill V2 三步脚本闭环：
+    1) 视情况轻量澄清（带(推荐)项）；
+    2) 运行 python3 <SKILL_DIR>/scripts/collect_data.py 采集清洗并输出 data.json；
+    3) 结合 data.json 编写可选 ai_insights.json 深化研判；
+    4) 运行 python3 <SKILL_DIR>/scripts/build_deliverables.py 编译单一旗舰双态 HTML、领域 Office、IM 速报与可选 PDF，确保 verify_gate.py 返回 ok:true（严禁产出旧版 report.html/report.md 或甩锅文案）。

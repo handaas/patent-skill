@@ -271,7 +271,7 @@ def _extract_findings(report: Mapping[str, Any]) -> List[Dict[str, Any]]:
         c0 = cps[0]
         out.append(_mk(
             "核心发现", conf, cs, "L4专利关联方/受让方跨源穿透",
-            f"跨工商与风险 MCP 穿透 {len(cps)} 家权属对手方，首家：{c0.get('name', '-')}（{c0.get('ip_role', '-')} {c0.get('count', 0)} 件，{c0.get('affiliation', '-')}）",
+            f"深度穿透工商与风控记录 {len(cps)} 家权属对手方，首家：{c0.get('name', '-')}（{c0.get('ip_role', '-')} {c0.get('count', 0)} 件，{c0.get('affiliation', '-')}）",
             f"关联证据：{c0.get('evidence_chain', '-')}",
             "核实集团内划转与外部受让方背景，防范核心专利资产外流或隐性关联交易",
         ))
