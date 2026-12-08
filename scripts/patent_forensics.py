@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""L3 Patent Moat Quality, Agency Concentration & Fee/Pledge Forensics + L4 Affiliate IP Classification for patent-skill."""
+"""Patent Moat Quality, Topic Landscape, Agency Concentration, Fee/Pledge & Affiliate IP Forensics for patent-skill."""
 from __future__ import annotations
 
 import re
@@ -51,7 +51,6 @@ def extract_ip_counterparties(
             nm = part.strip()
             if not nm or nm == subject_name or (short_subj and len(short_subj) >= 4 and nm == short_subj):
                 continue
-            # Filter out natural persons / short noise
             if len(nm) <= 4 and not any(k in nm for k in ("公司", "集团", "大学", "学院", "所", "院", "局", "中心", "银行")):
                 continue
             counts[(nm, role)] = counts.get((nm, role), 0) + 1
@@ -63,7 +62,6 @@ def extract_ip_counterparties(
             if k in r and r[k]:
                 role_lbl = "转让人" if k in ("transferorList", "转让人", "assignor", "beforeRightHolder") else "转让受让人"
                 _bump(r[k], role_lbl)
-        # Generic scan when normalized Chinese keys used
         if not any(k in r for k in ("assigneeList", "transferorList", "受让人", "转让人", "assignee", "afterRightHolder")):
             for k, v in r.items():
                 if any(tok in str(k) for tok in ("受让", "转让", "权利人", "主体")) and v:
@@ -86,6 +84,7 @@ def extract_ip_counterparties(
 
 def _dry_run_patent_forensics(subject_name: str) -> Dict[str, Any]:
     return {
+        "mode": "enterprise",
         "dry_run": True,
         "summary_kpis": {
             "granted_total": 35,
@@ -97,7 +96,7 @@ def _dry_run_patent_forensics(subject_name: str) -> Dict[str, Any]:
             "affiliate_counterparties": 1,
             "pledge_transfer_alerts": 2,
         },
-        "moat_note": "【样例演练】发明授权占有效/授权存量结构比 57.1%（严格分列发明申请与发明授权，绝不直接相除计算授权通过率）。",
+        "moat_note": "【样例演练】发明授权占有效/授权存量结构比 57.1%（严格分列发明申请与发明授权，不直接相除计算授权通过率）。",
         "ownership_breakdown": {
             "sole_count": 9,
             "joint_count": 1,
@@ -134,7 +133,122 @@ def _dry_run_patent_forensics(subject_name: str) -> Dict[str, Any]:
             },
         ],
         "probe_errors": [],
-        "methodology": "【样例演练】结合 L3 发明含金量与联合研发/代理集中度/质押失效核查，以及 L4 对共研/受让/质权人内部集团归属与外部商业化区分。",
+        "methodology": "【样例演练】结合发明含金量与联合研发、代理集中度、质押失效核查，以及对共研、受让与质权人内部集团归属与外部商业化区分。",
+    }
+
+
+def _build_topic_landscape_forensics(core: Mapping[str, Any], topic_name: str, *, dry_run: bool) -> Dict[str, Any]:
+    records = [r for r in (core.get("search_records") or []) if isinstance(r, Mapping)]
+    applicants = [r for r in (core.get("applicant_leaderboard") or []) if isinstance(r, Mapping)]
+    ipc_dist = [r for r in (core.get("ipc_dist") or []) if isinstance(r, Mapping)]
+    tstats = dict(core.get("topic_stats") or {}) if isinstance(core.get("topic_stats"), Mapping) else {}
+    sample_n = len(records)
+
+    agency_counts: Dict[str, int] = {}
+    for r in records:
+        ag = _s(r.get("代理机构"), "")
+        if ag and ag != "-":
+            agency_counts[ag] = agency_counts.get(ag, 0) + 1
+    agency_rows = [
+        {"agency": k, "count": v, "share_pct": f"{v / max(1, sample_n) * 100:.1f}%"}
+        for k, v in sorted(agency_counts.items(), key=lambda x: (-x[1], x[0]))[:8]
+    ]
+    top_agency_lbl = f"{agency_rows[0]['agency']}({agency_rows[0]['share_pct']})" if agency_rows else "-"
+
+    valid_n = int(tstats.get("valid_count") or 0)
+    pending_n = int(tstats.get("pending_count") or 0)
+    inactive_n = int(tstats.get("inactive_count") or 0)
+    inv_n = int(tstats.get("invention_count") or 0)
+    cr3_pct = float(tstats.get("applicant_cr3_pct") or 0.0)
+    tot_matches = int(tstats.get("total_matches") or sample_n)
+
+    topic_findings: List[Dict[str, Any]] = []
+    if applicants and sample_n > 0:
+        top1 = applicants[0]
+        top3_txt = "、".join(f"{a['applicant']}({a['count']}件/{a['share_pct']})" for a in applicants[:3])
+        topic_findings.append({
+            "category": "头部申请人竞争格局",
+            "severity": "中关注" if cr3_pct >= 45 else "核心发现",
+            "title": f"赛道公开专利 {tot_matches:,} 件，样本前 3 申请人合计占约 {cr3_pct:.1f}%（Top1「{top1['applicant']}」占 {top1['share_pct']}）",
+            "detail": f"共识别 {len(applicants)} 家活跃申请主体；前三梯队：{top3_txt}。",
+            "action": "围绕头部申请人持有的有效授权专利开展重点权利要求比对，评估专利交叉许可或绕道设计方案。",
+        })
+
+    if sample_n > 0:
+        valid_pct = valid_n / sample_n * 100.0
+        pend_pct = pending_n / sample_n * 100.0
+        inact_pct = inactive_n / sample_n * 100.0
+        topic_findings.append({
+            "category": "FTO 法律有效性分层",
+            "severity": "高关注" if valid_pct >= 45 else ("中关注" if valid_n > 0 else "核心发现"),
+            "title": f"样本有效在权专利 {valid_n} 件（约 {valid_pct:.1f}%）、审查中 {pending_n} 件（{pend_pct:.1f}%）、失效/驳回 {inactive_n} 件（{inact_pct:.1f}%）",
+            "detail": f"其中有效在权构成直接 FTO 排查重点，审查中需跟踪授权动态，已失效/驳回部分可作为公有技术方案借鉴。",
+            "action": "优先对有效在权与实质审查阶段的核心专利逐件展开独立权利要求侵权风险排查。",
+        })
+
+    if sample_n > 0:
+        inv_pct = inv_n / sample_n * 100.0
+        ipc_txt = "、".join(f"{x['ipc']}({x['count']}件)" for x in ipc_dist[:4]) if ipc_dist else "样本未披露 IPC 分类"
+        topic_findings.append({
+            "category": "技术壁垒与 IPC 分支聚集",
+            "severity": "核心发现",
+            "title": f"发明型专利占比约 {inv_pct:.1f}%（{inv_n}/{sample_n} 件），核心 IPC 分支聚焦于 {ipc_dist[0]['ipc'] if ipc_dist else '-'}",
+            "detail": f"高频 IPC 技术分支：{ipc_txt}；赛道活跃代理机构首位为「{top_agency_lbl}」。",
+            "action": "高发明占比意味底层材料/工艺壁垒较强，新产品研发立项前应在主力 IPC 小类开展精细化检索与规避设计。",
+        })
+
+    peak_year = _s(tstats.get("peak_year"), "-")
+    peak_cnt = int(tstats.get("peak_year_count") or 0)
+    if peak_year != "-" and peak_cnt > 0:
+        topic_findings.append({
+            "category": "赛道申请活跃节奏",
+            "severity": "提示参考",
+            "title": f"样本申请高峰出现在 {peak_year} 年（{peak_cnt} 件），覆盖 {int(tstats.get('year_span_count') or 0)} 个年度",
+            "detail": "受发明专利 18 个月早期公开滞后影响，近一年公开量可能低于实际提交量。",
+            "action": "对近 18 个月未公开申请窗口保持持续季度监测，防范潜艇专利突发授权冲击。",
+        })
+
+    moat_note = (
+        f"围绕「{topic_name}」检索公开专利 {tot_matches:,} 件，采样 {sample_n} 件中发明型占 {inv_n / max(1, sample_n) * 100:.1f}%、"
+        f"有效在权占 {valid_n / max(1, sample_n) * 100:.1f}%，前 3 申请人集中度 CR3 约 {cr3_pct:.1f}%。"
+    )
+
+    return {
+        "mode": "topic_landscape",
+        "dry_run": bool(dry_run),
+        "deep_probe_enabled": False,
+        "summary_kpis": {
+            "total_matches": tot_matches,
+            "sample_count": sample_n,
+            "valid_count": valid_n,
+            "pending_count": pending_n,
+            "inactive_count": inactive_n,
+            "invention_share_pct": f"{inv_n / max(1, sample_n) * 100:.1f}%" if sample_n else "-",
+            "applicant_cr3_pct": f"{cr3_pct:.1f}%",
+            "top_agency": top_agency_lbl,
+            "granted_total": valid_n,
+            "invention_grant_count": inv_n,
+            "invention_grant_share_pct": f"{inv_n / max(1, sample_n) * 100:.1f}%" if sample_n else "-",
+            "probed_counterparties": 0,
+            "affiliate_counterparties": 0,
+            "pledge_transfer_alerts": valid_n,
+        },
+        "moat_note": moat_note,
+        "topic_findings": topic_findings,
+        "ownership_breakdown": {
+            "sole_count": sample_n,
+            "joint_count": 0,
+            "joint_ratio_pct": "-",
+            "top_co_applicants": "赛道多主体全景检索",
+        },
+        "agency_concentration": agency_rows,
+        "lifecycle_risks": [
+            {"category": f["category"], "count": sample_n, "detail": f"{f['title']}；{f['detail']}"}
+            for f in topic_findings
+        ],
+        "counterparty_matrix": [],
+        "probe_errors": [],
+        "methodology": "基于技术赛道公开专利检索样本，汇总头部申请人梯队、发明型技术壁垒占比、法律有效性 FTO 分层、年度申请趋势与 IPC 技术分支分布。",
     }
 
 
@@ -144,11 +258,16 @@ def build_patent_forensics(
     probe_result: Optional[Mapping[str, Any]] = None,
     dry_run: bool = False,
 ) -> Dict[str, Any]:
-    """Compute L3 invention quality, ownership, agency concentration & lifecycle risks + L4 counterparty matrix."""
+    """Compute invention quality, topic landscape, ownership, agency concentration & counterparty matrix."""
     core = payload_or_model.get("core_analysis") if "core_analysis" in payload_or_model else payload_or_model
     core = core if isinstance(core, Mapping) else {}
     subj = payload_or_model.get("subject") if isinstance(payload_or_model.get("subject"), Mapping) else {}
+    mode = str(subj.get("mode") or payload_or_model.get("mode") or "enterprise")
     subject_name = _s(payload_or_model.get("subject_name") or subj.get("enterprise") or subj.get("match_raw"), "目标企业")
+
+    if mode == "topic_landscape":
+        return _build_topic_landscape_forensics(core, subject_name, dry_run=dry_run)
+
     if dry_run:
         return _dry_run_patent_forensics(subject_name)
 
@@ -160,7 +279,7 @@ def build_patent_forensics(
     transfer_records = [r for r in (core.get("transfer_records") or []) if isinstance(r, Mapping)]
     rejection_records = [r for r in (core.get("rejection_records") or []) if isinstance(r, Mapping)]
 
-    # L3 Check 1: Patent quality within granted stock ONLY (never divide 发明授权 by 发明申请!)
+    # 1. Patent quality within granted stock ONLY
     type_counts: Dict[str, int] = {}
     for r in type_stat:
         k = _s(r.get("名称/类型/状态/年份"), "")
@@ -174,12 +293,12 @@ def build_patent_forensics(
     grant_share_pct = f"{(inv_grant / granted_stock) * 100:.1f}%" if granted_stock > 0 else "-"
     moat_note = (
         f"按累计授权/非纯申请存量结构测算：发明授权 {inv_grant} 件占（发明授权+实用新型+外观={granted_stock} 件）的 {grant_share_pct}；"
-        "严格遵循『申请与授权分列，禁止跨批次直接相除计算授权通过率』规范。"
+        "严格遵循『申请与授权分列，不跨批次直接相除计算授权通过率』规范。"
         if granted_stock > 0
-        else "上游未返回完整的分类型授权存量结构，未做发明授权占比推算。"
+        else "未获取完整的分类型授权存量结构，未做发明授权占比推算。"
     )
 
-    # L3 Check 2: Sole vs Joint ownership + Agency concentration
+    # 2. Sole vs Joint ownership + Agency concentration
     sole_cnt = 0
     joint_cnt = 0
     agency_counts: Dict[str, int] = {}
@@ -206,7 +325,7 @@ def build_patent_forensics(
     ]
     top_agency_lbl = f"{agency_rows[0]['agency']}({agency_rows[0]['share_pct']})" if agency_rows else "-"
 
-    # L3 Check 3: Lifecycle / Fee / Pledge / Transfer / Rejection risks
+    # 3. Lifecycle / Fee / Pledge / Transfer / Rejection risks
     terminated_cnt = 0
     for st in status_stat:
         sname = _s(st.get("名称/类型/状态/年份"), "")
@@ -224,24 +343,24 @@ def build_patent_forensics(
     if fee_records:
         lifecycle_risks.append({"category": "专利年费维系明细", "count": len(fee_records), "detail": f"采集到 {len(fee_records)} 条缴费明细线索，可用于核对核心专利年费实缴持续性"})
 
-    # L4 Classified Counterparty Matrix
+    # 4. Classified Counterparty Matrix
     probe_result = probe_result or {}
     cp_matrix = list(probe_result.get("classified_counterparties") or [])
     if not cp_matrix:
-        # Fallback unprobed list from L3 extraction so counterparties still remain visible
         for raw_cp in extract_ip_counterparties(subject_name, search_records, transfer_records, pledge_records)[:10]:
             cp_matrix.append({
                 "name": raw_cp["name"],
                 "ip_role": raw_cp["role"],
                 "count": raw_cp["count"],
                 "oper_status": "-",
-                "affiliation": "待跨工商穿透核验",
-                "evidence_chain": "未开启或未完成 L4 跨工商穿透",
+                "affiliation": "待工商穿透核验",
+                "evidence_chain": "未开启或未完成关联主体穿透",
                 "is_affiliate": False,
             })
 
     aff_cnt = sum(1 for r in cp_matrix if r.get("is_affiliate"))
     return {
+        "mode": "enterprise",
         "dry_run": False,
         "summary_kpis": {
             "granted_total": granted_stock,
@@ -264,5 +383,5 @@ def build_patent_forensics(
         "lifecycle_risks": lifecycle_risks,
         "counterparty_matrix": cp_matrix,
         "probe_errors": list(probe_result.get("errors") or []),
-        "methodology": "结合 L3 发明授权结构占比（严守申请与授权分列口径）、共同申请与代理集中度、质押转让驳回画像，以及 L4 对 IP 交易/共研方内部关联属性识别。",
+        "methodology": "结合发明授权结构占比（严守申请与授权分列口径）、共同申请与代理集中度、质押转让驳回画像，以及对专利交易与共研方内部关联属性识别。",
     }

@@ -17,7 +17,7 @@ DOMAIN_REF_BASIS = '国家知识产权局公开专利著录项目、法律状态
 BRIEF_PREFIX = '专利FTO速报'
 LAYOUT_MODE = 'standard'
 
-DOMAIN_GLOSSARY: List[Tuple[str, str]] = [('授权发明专利含金量', '已获授权且维持有效的发明专利占专利总量的比例，是衡量核心技术壁垒的最关键指标。'), ('FTO（自由实施排查）', 'Freedom to Operate，排查目标产品或技术在特定区域落地时可能触及的专利壁垒、失效状态与权属纠纷线索。'), ('专利质押与转让动态', '高频专利质押反映知识产权融资活跃度或流动性需求；高频转出/转入体现技术资产剥离或外部引进。'), ('驳回率与年费维持', '高驳回率或大面积因未缴年费终止专利提示技术布局质量波动或研发投入收缩。'), ('代理机构集中度', '单一专利代理机构集中承接高比例申请，反映企业 IP 管理的规范化与核心合作通道。'), ('L4 共研与受让方穿透', '穿透共同申请人、受让方及质权人的股权关联，识别产学研生态或集团内资产腾挪。')]
+DOMAIN_GLOSSARY: List[Tuple[str, str]] = [('授权发明专利含金量', '已获授权且维持有效的发明专利占专利总量的比例，是衡量核心技术壁垒的最关键指标。'), ('FTO（自由实施排查）', 'Freedom to Operate，排查目标产品或技术在特定区域落地时可能触及的专利壁垒、失效状态与权属纠纷线索。'), ('专利质押与转让动态', '高频专利质押反映知识产权融资活跃度或流动性需求；高频转出/转入体现技术资产剥离或外部引进。'), ('驳回率与年费维持', '高驳回率或大面积因未缴年费终止专利提示技术布局质量波动或研发投入收缩。'), ('代理机构集中度', '单一专利代理机构集中承接高比例申请，反映企业 IP 管理的规范化与核心合作通道。'), ('共研与受让方穿透', '穿透共同申请人、受让方及质权人的股权关联，识别产学研生态或集团内资产腾挪。')]
 
 _LEGACY_COPY_REPLACEMENTS: Tuple[Tuple[str, str], ...] = (
     (
@@ -132,7 +132,7 @@ _HL_PATTERN = re.compile(
     r"人工核实|原件核验|现场验厂|补充核查|签署CP|提前续证|专利FTO|供应商入库|技术标前置对接|联合体投标|备选二供|降本替代|精准破冰|扩样复核|重点跟进|对标突破"
     r")"
     r"|(?P<num>"
-    r"(?:CR\d|P[012](?:/P[012])?|L[1-4](?:\s*[–-]\s*L?[1-4])?|T[1-4]|Q[1-4]|Top\s*\d+)(?:\s*[≈约]\s*\d+(?:\.\d+)?%?)?"
+    r"(?<![A-Za-z0-9-])(?:CR\d|P[012](?:/P[012])?|L[1-4](?:\s*[–-]\s*L?[1-4])?|T[1-4]|Q[1-4]|Top\s*\d+)(?![A-Za-z0-9:])(?:\s*[≈约]\s*\d+(?:\.\d+)?%?)?"
     r"|\d{4}-\d{2}-\d{2}(?:\s*[至–-]\s*\d{4}-\d{2}-\d{2})?"
     r"|\d{4}\s*[–-]\s*\d{4}"
     r"|\d{4}\s*年"
@@ -585,7 +585,7 @@ def _render_top_v2_blocks(payload: Mapping[str, Any]) -> Tuple[str, str]:
         '</div><span class="v2-badge">阅读说明与术语表</span></div>'
         f'<div class="bv-gloss-grid">{gloss_items}</div>'
         '</section>'
-        f'<footer class="v2-print-footer">{_esc(target)} · {_esc(DOMAIN_NAME)}（V2 旗舰出版级打印视图） · 生成日期 {_esc(gen_at)}</footer>'
+        f'<footer class="v2-print-footer">{_esc(target)} · {_esc(DOMAIN_NAME)}（A4 打印视图） · 生成日期 {_esc(gen_at)}</footer>'
     )
     return exec_html + cal_html + issues_html, bottom_html
 
@@ -705,7 +705,7 @@ def render_domain_brief_md(payload: Mapping[str, Any]) -> str:
     lines.extend([
         "",
         "---",
-        f"注：完整交互式筛选看板、矢量图表与可编辑 Office 台账请查看同目录 `.html` 旗舰看板、`.pdf` 与 `.xlsx`/`.docx`/`.pptx` 文件（生成日期：{str(ds.get('generated_at') or '')[:10] or '-'}）。",
+        f"注：完整交互式筛选看板、矢量图表与可编辑 Office 台账请查看同目录 `.html` 交互看板、`.pdf` 与 `.xlsx`/`.docx`/`.pptx` 文件（生成日期：{str(ds.get('generated_at') or '')[:10] or '-'}）。",
     ])
     return "\n".join(lines).rstrip() + "\n"
 

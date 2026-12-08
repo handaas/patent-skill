@@ -53,15 +53,6 @@ def _s(v: Any, default: str = "-") -> str:
     return " ".join(str(v).split()) or default
 
 
-def _num(v: Any) -> Optional[float]:
-    if v in (None, "", "-", "—") or isinstance(v, bool):
-        return None
-    if isinstance(v, (int, float)):
-        return float(v)
-    m = re.search(r"-?\d+(?:\.\d+)?", str(v).replace(",", ""))
-    return float(m.group(0)) if m else None
-
-
 def _is_blocked_or_empty(report: Mapping[str, Any]) -> bool:
     subj = report.get("subject") or {}
     ds = report.get("data_source") or {}
@@ -76,7 +67,6 @@ def _is_blocked_or_empty(report: Mapping[str, Any]) -> bool:
 
 
 def _pagination_gate(report: Mapping[str, Any]) -> Dict[str, Any]:
-    """Compute sample-size gate and truncation status from pagination + data_hygiene."""
     ds = report.get("data_source") or {}
     pag = ds.get("pagination") or {}
     hyg = ds.get("data_hygiene") or {}
@@ -103,17 +93,17 @@ def _pagination_gate(report: Mapping[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _detail_conf(sample_n: int, gate: Mapping[str, Any], *, is_stats: bool = False, is_l4: bool = False) -> Tuple[str, float]:
-    if is_l4:
-        return "高置信(跨源核验)", 1.0
+def _detail_conf(sample_n: int, gate: Mapping[str, Any], *, is_stats: bool = False, is_deep: bool = False) -> Tuple[str, float]:
+    if is_deep:
+        return "高置信(多维核验)", 1.0
     if is_stats:
         return "高置信(全量统计)", 0.95
     trunc = gate.get("truncated") or []
     if sample_n >= 30:
         return f"中置信(样本{sample_n}条)", 0.85
     if trunc and sample_n > 0:
-        lbl, f, t = trunc[0]
-        return f"样本观察({f}/{t}条，建议--max-pages 5)", 0.68
+        _, f, t = trunc[0]
+        return f"样本观察({f}/{t}条，可扩样复核)", 0.68
     if sample_n > 0:
         return f"样本观察(样本{sample_n}条)", 0.72
     return "线索观察(待补采)", 0.60
@@ -157,7 +147,6 @@ def _apply_conclusions(
     if not findings:
         return report
 
-    # Deduplicate by headline prefix and rank by severity * confidence
     seen: set[str] = set()
     uniq: List[Dict[str, Any]] = []
     for item in sorted(findings, key=lambda x: (-float(x.get("score") or 0), x.get("headline", ""))):
@@ -171,7 +160,6 @@ def _apply_conclusions(
     for idx, item in enumerate(top, 1):
         item["rank"] = idx
 
-    # Store structured conclusions under forensics (never affects quality_report section count)
     core = report.setdefault("core_analysis", {})
     fobj = core.get(forensics_key)
     if isinstance(fobj, dict):
@@ -179,13 +167,11 @@ def _apply_conclusions(
     else:
         report["synthesized_conclusions"] = top
 
-    # 1. Wire executive_summary: preserve leading gap lines, then Top 5 ranked conclusions
     existing_exec = list(report.get("executive_summary") or [])
     gap_lines = [str(x) for x in existing_exec if any(str(x).startswith(p) for p in _GAP_PREFIXES)]
     new_exec = gap_lines + [c["summary_line"] for c in top[:5]]
     report["executive_summary"] = list(dict.fromkeys(new_exec))
 
-    # 2. Wire insights: prepend actionable forensic insights + retain protected compliance insights
     old_insights = [x for x in (report.get("insights") or []) if isinstance(x, Mapping)]
     protected: List[Dict[str, Any]] = []
     other_informative: List[Dict[str, Any]] = []
@@ -207,7 +193,6 @@ def _apply_conclusions(
     ]
     report["insights"] = synth_insights + protected + other_informative[:2]
 
-    # 3. Consolidate boundary disclaimer once in caliber.limit
     caliber = report.get("caliber")
     if isinstance(caliber, dict):
         gate = _pagination_gate(report)
@@ -216,7 +201,7 @@ def _apply_conclusions(
             extra_bits.append(consolidated_limit_note)
         if gate["small_truncated"]:
             lbl, f, t = gate["truncated"][0]
-            gate_txt = f"采样边界提示：{lbl}当前仅采集 {f}/{t} 条，明细级规律标注为「样本观察」，如需全量统计请使用 --max-pages 5 或更高预算。"
+            gate_txt = f"采样边界提示：{lbl}当前采集 {f}/{t} 条，明细规律按样本观察解读，可按需扩大分页采样范围复核。"
             if "采样边界提示" not in str(caliber.get("limit") or ""):
                 extra_bits.append(gate_txt)
         if extra_bits:
@@ -226,17 +211,31 @@ def _apply_conclusions(
 
 
 def _extract_findings(report: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    subj = report.get("subject") or {}
     core = report.get("core_analysis") or {}
     f = core.get("patent_forensics") or {}
     gate = _pagination_gate(report)
     fk = f.get("summary_kpis") or {}
     out: List[Dict[str, Any]] = []
 
+    if subj.get("mode") == "topic_landscape":
+        sample_n = len(core.get("search_records") or [])
+        conf, cs = _detail_conf(sample_n, gate)
+        for tf in (f.get("topic_findings") or [])[:5]:
+            out.append(_mk(
+                str(tf.get("severity") or "核心发现"), conf, cs,
+                str(tf.get("category") or "技术赛道态势"),
+                str(tf.get("title") or "-"),
+                str(tf.get("detail") or "-"),
+                str(tf.get("action") or "针对核心有效专利逐件核查权利要求并制定规避设计方案"),
+            ))
+        return out
+
     moat = _s(f.get("moat_note"), "")
     if moat and moat != "-":
         conf, cs = _detail_conf(0, gate, is_stats=True)
         out.append(_mk(
-            "核心发现", conf, cs, "L3发明专利护城河结构",
+            "核心发现", conf, cs, "发明专利护城河结构",
             moat.split("；")[0],
             f"发明授权 {fk.get('invention_grant_count', '-')} 件 / 累计授权 {fk.get('granted_total', '-')} 件（占比 {fk.get('invention_grant_share_pct', '-')}），申请与授权严格分列",
             "聚焦核心主营技术领域的有效发明授权专利开展 FTO 自由实施与侵权规避排查",
@@ -247,7 +246,7 @@ def _extract_findings(report: Mapping[str, Any]) -> List[Dict[str, Any]]:
         r0 = risks[0]
         conf, cs = _detail_conf(len(core.get("search_records") or []), gate)
         out.append(_mk(
-            "中关注", conf, cs, f"L3{r0.get('category', '专利生命周期风险')}",
+            "中关注", conf, cs, str(r0.get("category") or "专利生命周期风险"),
             f"识别 {len(risks)} 类权属/生命周期信号，首要：{r0.get('category', '-')}（{r0.get('count', 0)} 条）",
             str(r0.get("detail") or "-"),
             "核查已质押专利解押条件、年费状态及高价值专利转让去向（区分集团内部划转与对外出让）",
@@ -259,7 +258,7 @@ def _extract_findings(report: Mapping[str, Any]) -> List[Dict[str, Any]]:
         conf, cs = _detail_conf(len(core.get("search_records") or []), gate)
         ag_txt = f"；头部代理机构「{ag[0].get('agency')}」占比 {ag[0].get('share_pct', '-')}" if ag else ""
         out.append(_mk(
-            "核心发现", conf, cs, "L3权属独立性与代理集中度",
+            "核心发现", conf, cs, "权属独立性与代理集中度",
             f"样本独立申请 {ob.get('sole_count', 0)} 件 / 共同申请 {ob.get('joint_count', 0)} 件（共申比 {ob.get('joint_ratio_pct', '-')}）{ag_txt}",
             f"共申方线索：{ob.get('top_co_applicants', '-')}",
             "若存在高校或外部共同申请人，并购/合作前须核验排他许可与商业化权益归属",
@@ -267,11 +266,11 @@ def _extract_findings(report: Mapping[str, Any]) -> List[Dict[str, Any]]:
 
     cps = list(f.get("counterparty_matrix") or [])
     if cps:
-        conf, cs = _detail_conf(len(cps), gate, is_l4=True)
+        conf, cs = _detail_conf(len(cps), gate, is_deep=True)
         c0 = cps[0]
         out.append(_mk(
-            "核心发现", conf, cs, "L4专利关联方/受让方跨源穿透",
-            f"深度穿透工商与风控记录 {len(cps)} 家权属对手方，首家：{c0.get('name', '-')}（{c0.get('ip_role', '-')} {c0.get('count', 0)} 件，{c0.get('affiliation', '-')}）",
+            "核心发现", conf, cs, "专利关联方与受让方核查",
+            f"核查工商与股权记录 {len(cps)} 家权属对手方，首家：{c0.get('name', '-')}（{c0.get('ip_role', '-')} {c0.get('count', 0)} 件，{c0.get('affiliation', '-')}）",
             f"关联证据：{c0.get('evidence_chain', '-')}",
             "核实集团内划转与外部受让方背景，防范核心专利资产外流或隐性关联交易",
         ))
@@ -279,7 +278,7 @@ def _extract_findings(report: Mapping[str, Any]) -> List[Dict[str, Any]]:
 
 
 def synthesize_patent_conclusions(report: Dict[str, Any]) -> Dict[str, Any]:
-    """Synthesize top ranked, numbered, confidence-tagged, actionable conclusions from L3+L4 forensics."""
+    """Synthesize top ranked, numbered, confidence-tagged, actionable conclusions."""
     if not isinstance(report, dict) or _is_blocked_or_empty(report):
         return report
     findings = _extract_findings(report)
@@ -289,5 +288,5 @@ def synthesize_patent_conclusions(report: Dict[str, Any]) -> Dict[str, Any]:
         report,
         "patent_forensics",
         findings,
-        consolidated_limit_note="所有口径局限与样本边界已统一收口至本附录，结论严格基于已返回客观数据与标注置信度。",
+        consolidated_limit_note="所有口径局限与样本边界已统一收口至本附录，结论严格基于已获取客观数据与标注置信度。",
     )

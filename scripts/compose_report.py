@@ -74,7 +74,7 @@ def _safe_filename(name: str) -> str:
 
 
 def generate_deliverables(payload: Dict[str, Any], out_dir: pathlib.Path) -> List[Dict[str, str]]:
-    """Produce 5-Sheet FTO Screening Excel, Tech Diagnostic HTML & FTO Memo MD."""
+    """Produce FTO Screening Excel, Tech Diagnostic HTML & FTO Memo MD (Enterprise & Topic Landscape modes)."""
     out_dir.mkdir(parents=True, exist_ok=True)
     subject = payload.get("subject") or {}
     core = payload.setdefault("core_analysis", {})
@@ -82,17 +82,29 @@ def generate_deliverables(payload: Dict[str, Any], out_dir: pathlib.Path) -> Lis
         core["patent_fto"] = build_patent_fto_model(
             payload, dry_run=bool((payload.get("data_source") or {}).get("dry_run"))
         )
-    safe_name = _safe_filename(str(subject.get("enterprise") or subject.get("match_raw") or "目标企业"))
-    xlsx_path = out_dir / f"专利布局与FTO初筛台账_{safe_name}.xlsx"
-    html_path = out_dir / f"专利技术图谱与法律状态看板_{safe_name}.html"
-    md_path = out_dir / f"专利FTO风险初筛简报_{safe_name}.md"
+    is_topic = subject.get("mode") == "topic_landscape"
+    safe_name = _safe_filename(str(subject.get("enterprise") or subject.get("keywords") or subject.get("match_raw") or ("技术赛道FTO" if is_topic else "目标企业")))
+    if is_topic:
+        xlsx_path = out_dir / f"技术赛道专利全景与FTO初筛台账_{safe_name}.xlsx"
+        html_path = out_dir / f"技术赛道专利全景与FTO看板_{safe_name}.html"
+        md_path = out_dir / f"技术赛道专利FTO初筛简报_{safe_name}.md"
+        xlsx_title = "技术赛道专利全景与FTO初筛台账（5-Sheet Excel）"
+        html_title = "技术赛道专利全景与FTO初筛看板（HTML）"
+        md_title = "技术赛道专利FTO初筛简报（Markdown）"
+    else:
+        xlsx_path = out_dir / f"专利布局与FTO初筛台账_{safe_name}.xlsx"
+        html_path = out_dir / f"专利技术图谱与法律状态看板_{safe_name}.html"
+        md_path = out_dir / f"专利FTO风险初筛简报_{safe_name}.md"
+        xlsx_title = "专利布局与FTO初筛台账（Excel）"
+        html_title = "专利技术图谱与法律状态交互看板（HTML）"
+        md_title = "专利FTO风险初筛简报（Markdown）"
     build_patent_workbook(payload, xlsx_path)
     html_path.write_text(render_patent_diag_html(payload), encoding="utf-8")
     md_path.write_text(render_patent_fto_markdown(payload), encoding="utf-8")
     deliverables = [
-        {"kind": "xlsx", "title": "专利布局与FTO初筛台账（5-Sheet Excel）", "path": str(xlsx_path)},
-        {"kind": "diag_html", "title": "专利技术图谱与法律状态交互看板（HTML）", "path": str(html_path)},
-        {"kind": "fto_md", "title": "专利FTO风险初筛简报（Markdown）", "path": str(md_path)},
+        {"kind": "xlsx", "title": xlsx_title, "path": str(xlsx_path)},
+        {"kind": "diag_html", "title": html_title, "path": str(html_path)},
+        {"kind": "fto_md", "title": md_title, "path": str(md_path)},
     ]
     payload["deliverables"] = deliverables
     return deliverables
@@ -983,6 +995,361 @@ def apply_content_review(report: Mapping[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def _ipc_prefix(raw_code: Any) -> str:
+    txt = _text(raw_code)
+    m = re.match(r"([A-H]\d{2}[A-Z](?:\d{1,3})?)", txt.upper())
+    return m.group(1) if m else ""
+
+
+def _fto_risk_hint(bucket: str) -> str:
+    if bucket == "有效":
+        return "重点排查(有效在权)"
+    if bucket == "审查中":
+        return "持续跟踪(审查中)"
+    if bucket in ("失效", "失败"):
+        return "低风险(已失效/驳回)"
+    return "待人工核验"
+
+
+def _assemble_topic_landscape_report(
+    *,
+    topic: str,
+    patent_type: Optional[str],
+    search_scope: str,
+    search_payload: Dict[str, Any],
+    data_hygiene: Dict[str, Any],
+    dry_run: bool,
+    scope_fallback_note: str = "",
+) -> Dict[str, Any]:
+    from collections import Counter
+
+    kw = topic.strip()
+    query_label = f"{kw}·{patent_type}" if patent_type else kw
+    total_matches = _int(_safe_total(search_payload))
+
+    search_rows: List[Dict[str, Any]] = []
+    type_counter: Counter[str] = Counter()
+    status_counter: Counter[str] = Counter()
+    validity_counter: Counter[str] = Counter()
+    ipc_counter: Counter[str] = Counter()
+    year_type_map: Dict[str, Dict[str, int]] = {}
+    app_map: Dict[str, Dict[str, Any]] = {}
+
+    for item in _first_list(search_payload):
+        if not isinstance(item, dict) or not _has_evidence(item):
+            continue
+        pname = _text(item.get("patentName")) or "-"
+        app_num = _text(item.get("patentApplicationNum")) or "-"
+        pub_num = _text(item.get("patentPubNum")) or "-"
+        applicant = _text(item.get("patentApplicantName")) or "-"
+        ptype = _text(item.get("patentType")) or "-"
+        app_date = _text(item.get("patentApplicationDate")) or "-"
+        legal_st = _text(item.get("calPatentLegalStatus")) or "-"
+        agency = _text(item.get("patentAgency")) or "-"
+        raw_ipcs = item.get("patentIPC") if isinstance(item.get("patentIPC"), list) else ([item.get("patentIPC")] if item.get("patentIPC") else [])
+        ipc_list = [_text(x) for x in raw_ipcs if _text(x)]
+        ipc_display = "；".join(ipc_list[:3]) or "-"
+        bucket = _bucket_validity(legal_st)
+
+        search_rows.append({
+            "专利名称": pname,
+            "申请号": app_num,
+            "公开/公告号": pub_num,
+            "申请人": applicant,
+            "专利类型": ptype,
+            "IPC分类号": ipc_display,
+            "申请日期": app_date,
+            "法律状态": legal_st,
+            "有效性分桶": bucket,
+            "FTO风险初判": _fto_risk_hint(bucket),
+            "代理机构": agency,
+        })
+
+        if ptype != "-":
+            type_counter[ptype] += 1
+        if legal_st != "-":
+            status_counter[legal_st] += 1
+        validity_counter[bucket] += 1
+
+        seen_ipc_pref: set[str] = set()
+        for code in ipc_list:
+            pref = _ipc_prefix(code)
+            if pref and pref not in seen_ipc_pref:
+                seen_ipc_pref.add(pref)
+                ipc_counter[pref] += 1
+
+        yr = app_date[:4] if len(app_date) >= 4 and app_date[:4].isdigit() else ""
+        if yr:
+            yb = year_type_map.setdefault(yr, {"发明申请": 0, "发明授权": 0, "实用新型": 0, "外观设计": 0})
+            if "实用新型" in ptype:
+                yb["实用新型"] += 1
+            elif "外观" in ptype:
+                yb["外观设计"] += 1
+            elif "授权" in ptype or ("发明" in ptype and bucket == "有效"):
+                yb["发明授权"] += 1
+            else:
+                yb["发明申请"] += 1
+
+        # Split joint applicants for leaderboard
+        is_inv = "发明" in ptype
+        for part in re.split(r"[;,，、；\n]+", applicant):
+            nm = part.strip()
+            if not nm or nm == "-":
+                continue
+            rec = app_map.setdefault(nm, {
+                "applicant": nm, "count": 0, "valid": 0, "pending": 0, "invention": 0, "latest_year": "",
+            })
+            rec["count"] += 1
+            if bucket == "有效":
+                rec["valid"] += 1
+            elif bucket == "审查中":
+                rec["pending"] += 1
+            if is_inv:
+                rec["invention"] += 1
+            if yr and yr > rec["latest_year"]:
+                rec["latest_year"] = yr
+
+    sample_n = len(search_rows)
+    applicant_leaderboard = sorted(
+        [
+            {
+                **v,
+                "share_pct": f"{v['count'] / sample_n * 100:.1f}%" if sample_n else "-",
+                "latest_year": v["latest_year"] or "-",
+            }
+            for v in app_map.values()
+        ],
+        key=lambda x: (-x["count"], -x["valid"], x["applicant"]),
+    )[:15]
+
+    cr3_pct = (
+        sum(a["count"] for a in applicant_leaderboard[:3]) / sample_n * 100.0
+        if applicant_leaderboard and sample_n > 0
+        else 0.0
+    )
+    valid_n = validity_counter.get("有效", 0)
+    pending_n = validity_counter.get("审查中", 0)
+    inactive_n = validity_counter.get("失效", 0) + validity_counter.get("失败", 0)
+    inv_n = sum(cnt for pt, cnt in type_counter.items() if "发明" in pt)
+
+    type_stat = [{"名称/类型/状态/年份": k, "数量": str(v)} for k, v in type_counter.most_common()]
+    status_stat = [{"名称/类型/状态/年份": k, "数量": str(v)} for k, v in status_counter.most_common()]
+    validity_stat = [
+        {"有效性": b, "数量": validity_counter.get(b, 0)}
+        for b in ("有效", "审查中", "失效", "失败", "其他")
+        if validity_counter.get(b, 0) > 0
+    ]
+    apply_trend = [
+        {"年份": yr, **counts}
+        for yr, counts in sorted(year_type_map.items(), key=lambda kv: kv[0])
+    ]
+    year_totals = {yr: sum(counts.values()) for yr, counts in year_type_map.items()}
+    peak_year = max(year_totals.items(), key=lambda kv: kv[1])[0] if year_totals else "-"
+    peak_year_cnt = year_totals.get(peak_year, 0) if peak_year != "-" else 0
+
+    ipc_dist = [
+        {"ipc": k, "count": v, "share_pct": f"{v / sample_n * 100:.1f}%" if sample_n else "-"}
+        for k, v in ipc_counter.most_common(12)
+    ]
+
+    tot_disp = total_matches if total_matches is not None else sample_n
+    topic_stats = {
+        "total_matches": tot_disp,
+        "sample_count": sample_n,
+        "applicant_count": len(app_map),
+        "applicant_cr3_pct": round(cr3_pct, 1),
+        "valid_count": valid_n,
+        "pending_count": pending_n,
+        "inactive_count": inactive_n,
+        "invention_count": inv_n,
+        "ipc_branch_count": len(ipc_counter),
+        "peak_year": peak_year,
+        "peak_year_count": peak_year_cnt,
+        "year_span_count": len(year_type_map),
+    }
+
+    stats_kv = {
+        "技术赛道关键词": kw,
+        "检索匹配范围": search_scope,
+        "赛道公开专利总量": f"{tot_disp:,} 件",
+        "纳入分析专利样本": f"{sample_n} 件",
+        "有效在权专利（FTO重点）": f"{valid_n} 件（约 {valid_n / max(1, sample_n) * 100:.1f}%）",
+        "发明型专利占比": f"约 {inv_n / max(1, sample_n) * 100:.1f}%（{inv_n} 件）",
+        "头部申请人 CR3": f"约 {cr3_pct:.1f}%（识别 {len(app_map)} 家申请人）",
+    }
+
+    metrics = [
+        {"label": "赛道公开专利总量", "value": f"{tot_disp:,} 件", "hint": f"按「{search_scope}」检索命中的公开专利总数"},
+        {"label": "纳入FTO分析样本", "value": f"{sample_n} 件", "hint": f"涉及 {len(app_map)} 家申请人、{len(ipc_counter)} 个 IPC 分支"},
+        {"label": "有效在权专利", "value": f"{valid_n} 件（{valid_n / max(1, sample_n) * 100:.1f}%）", "hint": f"审查中 {pending_n} 件｜已失效/驳回 {inactive_n} 件"},
+        {"label": "发明型专利占比", "value": f"{inv_n / max(1, sample_n) * 100:.1f}%", "hint": f"发明类（含 PCT 发明）共 {inv_n} 件"},
+        {"label": "头部申请人CR3", "value": f"{cr3_pct:.1f}%", "hint": f"首位：{applicant_leaderboard[0]['applicant']}" if applicant_leaderboard else "暂无申请人汇总"},
+    ]
+
+    subject = {
+        "mode": "topic_landscape",
+        "enterprise": query_label,
+        "keywords": query_label,
+        "topic": kw,
+        "matchKeyword": kw,
+        "keywordType": "topic_landscape",
+        "match_raw": query_label,
+        "patentType": patent_type,
+        "searchScope": search_scope,
+        "total_matches": tot_disp,
+        "resolved": True,
+        "resolve_reason": "技术赛道全景与 FTO 初筛模式",
+    }
+
+    sections = [
+        {"key": "patent_stats", "title": "技术赛道概况", "kind": "kv"},
+        {"key": "applicant_leaderboard", "title": "头部申请人竞争榜单", "kind": "bar"},
+        {"key": "apply_trend", "title": "样本年度专利申请趋势", "kind": "multi_line"},
+        {"key": "validity_stat", "title": "FTO 法律有效性分桶", "kind": "bar"},
+        {"key": "type_stat", "title": "专利类型结构", "kind": "pie"},
+        {"key": "search_records", "title": "技术赛道专利FTO初筛明细", "kind": "table"},
+    ]
+    core: Dict[str, Any] = {
+        "sections": sections,
+        "patent_stats": stats_kv,
+        "applicant_leaderboard": applicant_leaderboard,
+        "ipc_dist": ipc_dist,
+        "topic_stats": topic_stats,
+        "apply_trend": apply_trend,
+        "grant_trend": [],
+        "validity_stat": validity_stat,
+        "type_stat": type_stat,
+        "status_stat": status_stat,
+        "search_records": search_rows,
+    }
+
+    gen_at = dt.datetime.now().astimezone().isoformat(timespec="seconds")
+    quality_report = _content_quality_report(core)
+    top1_txt = f"，首位申请人「{applicant_leaderboard[0]['applicant']}」（{applicant_leaderboard[0]['count']} 件）" if applicant_leaderboard else ""
+    abstract = (
+        f"本报告围绕技术赛道「{query_label}」开展专利全景与 FTO 初筛分析，公开专利库共匹配 {tot_disp:,} 件，"
+        f"纳入深度分析样本 {sample_n} 件，涵盖 {len(app_map)} 家申请主体{top1_txt}。"
+        f"样本中有效在权专利 {valid_n} 件（约 {valid_n / max(1, sample_n) * 100:.1f}%）、"
+        f"审查中 {pending_n} 件、已失效/驳回 {inactive_n} 件，发明型专利占比约 {inv_n / max(1, sample_n) * 100:.1f}%。"
+    )
+    limit_txt = (
+        "技术赛道全景基于当前分页样本（最多 50 件/页）汇总申请人集中度、法律状态与 IPC 分支，不等同全球专利全量；"
+        "FTO 初判仅基于公开法律状态，不替代逐件权利要求比对与正式法律意见书。"
+    )
+    if scope_fallback_note:
+        limit_txt = scope_fallback_note + "；" + limit_txt
+
+    report: Dict[str, Any] = {
+        "report_type": REPORT_TYPE,
+        "title": f"{query_label} · 技术赛道专利全景与 FTO 初筛报告",
+        "banner": REPORT_BANNER,
+        "subject": subject,
+        "abstract": abstract,
+        "summary": abstract,
+        "executive_summary": [abstract],
+        "metrics": metrics,
+        "caliber": {
+            "match_target": query_label,
+            "match_type": f"按技术主题关键词「{kw}」执行公开专利检索（匹配方式：{search_scope}" + (f"，类型：{patent_type}" if patent_type else "") + "）",
+            "data_scope": f"赛道公开专利检索（匹配总量 {tot_disp:,} 件，本次分析 {sample_n} 件）、头部申请人榜单、专利类型与法律有效性结构、年度申请趋势及 IPC 技术分支",
+            "products": ["专利检索"],
+            "limit": limit_txt,
+        },
+        "core_analysis": core,
+        "representative_records": search_rows[:20],
+        "insights": [],
+        "data_source": {
+            "mcp_server": "patent-mcp-server",
+            "products": [{"name": "专利检索", "product_id": "66b338e274bf098447db7f37"}],
+            "generated_at": gen_at,
+            "dry_run": dry_run,
+            "quality_report": quality_report,
+            "data_hygiene": data_hygiene,
+            "enabled_modules": {"mode": "topic_landscape", "deep_probe_enabled": False},
+        },
+    }
+    report = attach_pagination(report, {"技术赛道专利检索": search_payload})
+    report["core_analysis"]["patent_fto"] = build_patent_fto_model(report, dry_run=dry_run)
+    report["core_analysis"]["patent_forensics"] = build_patent_forensics(report, dry_run=dry_run)
+    return synthesize_patent_conclusions(report)
+
+
+def build_topic_landscape_dry_run_payload(
+    topic: str,
+    *,
+    patent_type: Optional[str] = None,
+    search_scope: str = "专利名称",
+) -> Dict[str, Any]:
+    kw = (topic or "固态电池").strip()
+    sample_items = [
+        {"patentName": f"一种高离子电导率硫化物{kw}电解质制备方法（样例）", "patentApplicationNum": "CN202410010001.1", "patentPubNum": "CN118100001B", "patentApplicantName": "示例新能源科技股份有限公司", "patentType": patent_type or "发明授权", "patentApplicationDate": "2024-02-15", "calPatentLegalStatus": "发明专利权授予", "patentAgency": "示例知识产权代理有限公司", "patentIPC": ["H01M10/0562", "H01M10/0525"]},
+        {"patentName": f"基于复合隔膜的{kw}电芯结构与封装工艺（样例）", "patentApplicationNum": "CN202310020002.2", "patentPubNum": "CN117200002A", "patentApplicantName": "示例新能源科技股份有限公司", "patentType": patent_type or "发明申请", "patentApplicationDate": "2023-09-08", "calPatentLegalStatus": "实质审查的生效", "patentAgency": "示例知识产权代理有限公司", "patentIPC": ["H01M10/0565", "H01M50/409"]},
+        {"patentName": f"车规级{kw}模组热管理系统（样例）", "patentApplicationNum": "CN202420030003.3", "patentPubNum": "CN221300003U", "patentApplicantName": "示例汽车研究院有限公司", "patentType": patent_type or "实用新型", "patentApplicationDate": "2024-05-20", "calPatentLegalStatus": "实用新型专利权授予", "patentAgency": "示例专利代理事务所", "patentIPC": ["H01M10/613", "H01M10/655"]},
+        {"patentName": f"早期氧化物{kw}正极界面改性方案（样例）", "patentApplicationNum": "CN202110040004.4", "patentPubNum": "CN113400004A", "patentApplicantName": "示例材料科技有限公司", "patentType": patent_type or "发明申请", "patentApplicationDate": "2021-06-11", "calPatentLegalStatus": "发明专利申请公布后的驳回", "patentAgency": "示例华东代理所", "patentIPC": ["H01M4/36", "H01M10/0562"]},
+    ]
+    raw_search = {"total": 1280, "resultList": sample_items}
+    cleaned, aud = clean_patent_payload(raw_search, dataset="技术赛道专利检索(样例)", key_fields=("patentApplicationNum", "patentName"), date_fields=("patentApplicationDate",))
+    return _assemble_topic_landscape_report(
+        topic=kw,
+        patent_type=patent_type,
+        search_scope=search_scope,
+        search_payload=cleaned if isinstance(cleaned, dict) else raw_search,
+        data_hygiene=summarize_hygiene([aud]),
+        dry_run=True,
+    )
+
+
+@paid_call_scope
+def build_topic_landscape_payload(
+    topic: str,
+    *,
+    patent_type: Optional[str] = None,
+    search_scope: str = "专利名称",
+    page_size: int = 50,
+    max_pages: int = 1,
+) -> Dict[str, Any]:
+    """Technology Topic & FTO Track Landscape Mode (single-MCP closed loop on patent-mcp-server)."""
+    if isinstance(max_pages, bool) or not isinstance(max_pages, int) or max_pages < 1:
+        raise ValueError("max_pages 必须为正整数")
+    kw = (topic or "").strip()
+    ps = min(max(page_size or 50, 1), 50)
+    scope_used = search_scope or "专利名称"
+    search_args: Dict[str, Any] = {
+        "matchKeyword": kw,
+        "pageIndex": 1,
+        "pageSize": ps,
+    }
+    if scope_used == "专利名称":
+        search_args["keywordType"] = "专利名称"
+    if patent_type:
+        search_args["patentType"] = patent_type
+
+    search_raw = _collect_detail_pages(T_SEARCH, search_args, max_pages)
+    fallback_note = ""
+    if scope_used == "专利名称" and not _first_list(search_raw):
+        fb_args = {k: v for k, v in search_args.items() if k != "keywordType"}
+        fb_raw = _collect_detail_pages(T_SEARCH, fb_args, max_pages)
+        if _first_list(fb_raw):
+            search_raw = fb_raw
+            scope_used = "全部"
+            fallback_note = "按专利名称精确检索无命中，已自动切换全字段匹配补采"
+
+    search_clean, s_aud = clean_patent_payload(
+        search_raw, dataset="技术赛道专利检索",
+        key_fields=("patentApplicationNum", "patentPubNum", "patentName"),
+        date_fields=("patentApplicationDate", "patentPubDate"),
+    )
+    return _assemble_topic_landscape_report(
+        topic=kw,
+        patent_type=patent_type,
+        search_scope=scope_used,
+        search_payload=search_clean if isinstance(search_clean, dict) else {"total": 0, "resultList": []},
+        data_hygiene=summarize_hygiene([s_aud]),
+        dry_run=False,
+        scope_fallback_note=fallback_note,
+    )
+
+
 @paid_call_scope
 def build_payload(
     raw: str,
@@ -1088,24 +1455,44 @@ def build_payload(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Compose a patent big-data report via the patent MCP.")
-    parser.add_argument("--enterprise", required=True, help="企业全称或关键词（关键词将自动模糊补全）")
+    parser.add_argument("--enterprise", default=None, help="企业全称或关键词（企业模式；提供 --topic 时可省略）")
+    parser.add_argument("--topic", default=None, help="技术主题/赛道关键词（如 固态电池 / 钙钛矿光伏），提供后进入技术赛道全景与 FTO 初筛模式")
+    parser.add_argument("--search-scope", default="专利名称", choices=["专利名称", "全部"], help="技术赛道检索匹配范围：专利名称（默认）/ 全部")
     parser.add_argument("--keyword-type", default="name", help="主体类型：name/nameId/regNumber/socialCreditCode")
     parser.add_argument("--patent-type", default=None, help="可选专利类型过滤（发明申请 / 实用新型 / 发明授权 / 外观设计）")
-    parser.add_argument("--page-size", type=int, default=10, help="专利检索明细分页大小（最多 50）")
-    parser.add_argument("--max-pages", type=int, default=1, help="专利检索明细最多查询页数（正整数，默认 1 页；按报告结论需要先计划预算再显式扩大）")
-    parser.add_argument("--dry-run", action="store_true", help="不调用真实 MCP，使用样例数据组装报告骨架")
+    parser.add_argument("--page-size", type=int, default=50, help="专利检索明细分页大小（默认 50，最多 50）")
+    parser.add_argument("--max-pages", type=int, default=1, help="专利检索明细最多查询页数（正整数，默认 1 页）")
+    parser.add_argument("--dry-run", action="store_true", help="不调用真实服务，使用样例数据组装报告骨架")
     parser.add_argument("--output", help="输出 JSON 路径；省略则打印到 stdout")
     parser.add_argument("--report-output", help="同时输出 HTML 报告（.html）与 Markdown 报告（.md）")
     parser.add_argument("--pdf-output", help="额外输出 PDF 报告（.pdf）；需要 Playwright + Chromium")
     parser.add_argument("--basic-only", action="store_true", help="仅调用基础专利统计/检索，不探测质押/缴费/转让/驳回接口")
-    parser.add_argument("--probe-top", type=int, default=10, help="L4跨企业MCP深挖前N家联合申请人/受让人/质权人关联归属（默认10）")
-    parser.add_argument("--no-deep-probe", action="store_true", help="禁用L4知识产权相对方关联穿透（仅做本域L3质量/代理/年费分析）")
+    parser.add_argument("--probe-top", type=int, default=10, help="联合申请人/受让人/质权人关联归属核查上限（默认 10）")
+    parser.add_argument("--no-deep-probe", action="store_true", help="禁用知识产权相对方关联穿透")
     parser.add_argument("--no-deliverables", action="store_true", help="跳过生成专利FTO Excel、图谱HTML与FTO简报MD")
     args = parser.parse_args()
 
     if args.max_pages < 1:
         parser.error("--max-pages 必须为正整数")
-    if args.dry_run:
+
+    topic_mode = bool(args.topic) and not args.enterprise
+    if not topic_mode and not args.enterprise:
+        parser.error("请提供 --enterprise（企业专利分析）或 --topic（技术赛道全景与 FTO 初筛模式）")
+
+    if topic_mode:
+        if args.dry_run:
+            payload = build_topic_landscape_dry_run_payload(
+                args.topic, patent_type=args.patent_type, search_scope=args.search_scope,
+            )
+        else:
+            payload = build_topic_landscape_payload(
+                args.topic,
+                patent_type=args.patent_type,
+                search_scope=args.search_scope,
+                page_size=args.page_size,
+                max_pages=args.max_pages,
+            )
+    elif args.dry_run:
         payload = build_dry_run_payload(args.enterprise, args.keyword_type)
         deep_on = not args.no_deep_probe
         payload.setdefault("data_source", {})["enabled_modules"] = {"deep_probe_enabled": deep_on}
