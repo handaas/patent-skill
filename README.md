@@ -16,7 +16,7 @@
    按当前环境规范安装到实际包含 SKILL.md 的目录；保留已有配置，不默认全局注册。
 2. 使用旷湖 SKILL 平台在线 MCP：配置 PATENT_MCP_URL（默认地址 https://mcp.handaas.com/patent/patent_bigdata，平台返回地址优先）；不部署本地 MCP，不索要 INTEGRATOR_ID / SECRET_ID / SECRET_KEY。
 3. 将下方提供的完整 PATENT_MCP_TOKEN 仅作为本 Skill 专属环境变量 PATENT_MCP_TOKEN 注入运行 Python 的进程，不要配置或复用其他共享或跨 Skill 令牌变量；环境变量必须真正到达该进程，原样保留逗号等字符，不拆分、不解码、不放进 URL、不手动加 Bearer，不写入仓库、README、SKILL.md、示例配置、报告或终端历史，也不回显 Token 或原始鉴权错误。
-4. 按本指引正式执行真实查询：使用 collect_data.py --build 按业务场景生成 离线交互 HTML 看板、Word 专报（.docx）、Excel 台账（.xlsx）、结构化 data.json，并通过 verify_gate.py 完成交付质量验收。安装依赖后在 Skill 目录运行 scripts/install_charts.py 校验离线 ECharts 5.5.0（隔离网络可用 --from-dir 指定本地资源目录），生成离线图表需要 Node.js，Word 高清图谱嵌入需本机可用 Chromium / Chrome / Edge。
+4. 按本指引正式执行真实查询：使用 collect_data.py --build 按业务场景生成 离线交互 HTML 看板、Word 专报（.docx）、Excel 台账（.xlsx）、结构化 data.json，并通过 verify_gate.py 完成交付质量验收。安装依赖后在 Skill 目录运行 scripts/install_charts.py 校验离线 ECharts（隔离网络可用 --from-dir 指定本地资源目录），生成离线图表需要 Node.js，Word 高清图谱嵌入需本机可用 Chromium / Chrome / Edge。
 5. 仅返回脱敏结果：安装目录、服务连接与工具元数据状态、真实查询数据范围与交付文件路径；缺少地址或 Token 时明确指出缺失项。
 
 PATENT_MCP_TOKEN：<在此粘贴本人在旷湖 SKILL 平台获取的 patent-skill 专属完整 Token>
@@ -33,13 +33,13 @@ export PATENT_MCP_URL="https://mcp.handaas.com/patent/patent_bigdata"
 export PATENT_MCP_TOKEN="<你的专属令牌>"
 ```
 
-独立检出时从 Skill 根目录运行同一组命令，路径去掉前面的 `patent-skill/` 前缀即可。隔离网络可用 `python3 scripts/install_charts.py --from-dir <本地图表资源目录>` 校验并安装 ECharts 5.5.0 及许可证；图表生成和成品查看均支持离线。
+独立检出时从 Skill 根目录运行同一组命令，路径去掉前面的 `patent-skill/` 前缀即可。隔离网络可用 `python3 scripts/install_charts.py --from-dir <本地图表资源目录>` 校验并安装 ECharts 及许可证；图表生成和成品查看均支持离线。
 
 > **令牌安全提示**：专属 `PATENT_MCP_TOKEN` 由你妥善保管，仅通过受控环境变量或客户端密钥设置注入，**切勿提交到 Git 代码仓库、写入 URL、日志或对话记录中**；如发生泄露请立即轮换。
 
 ## 运行环境与接入说明
 
-- **运行依赖**：Python 3.10+（核心依赖见 [requirements.txt](requirements.txt)）；Node.js（推荐当前 LTS，用于本地 ECharts 5.5.0 静态 SVG 预渲染及 HTML 内联脚本校验；查看已生成成品无需 Node.js）；Word 专报依赖 `python-docx` 与 `Pillow`（本地生成 A4 场景封面插图），2x 高清图表通过 Playwright Chromium 或本机 Chrome / Edge 确定性软件渲染；若尚未安装浏览器，可执行 `python3 -m playwright install chromium`。
+- **运行依赖**：Python 3.10+（核心依赖见 [requirements.txt](requirements.txt)）；Node.js（推荐当前 LTS，用于本地 ECharts 静态 SVG 预渲染及 HTML 内联脚本校验；查看已生成成品无需 Node.js）；Word 专报依赖 `python-docx` 与 `Pillow`（本地生成 A4 场景封面插图），2x 高清图表通过 Playwright Chromium 或本机 Chrome / Edge 确定性软件渲染；若尚未安装浏览器，可执行 `python3 -m playwright install chromium`。
 - **远程在线接入（推荐）**：在运行 Python 的进程中注入 `PATENT_MCP_URL` 与 `PATENT_MCP_TOKEN`；客户端直接读取进程环境变量，不从 Skill 目录配置文件读取密钥。接入后可运行 `python3 scripts/validate_config.py --allow-placeholders` 与 `python3 scripts/mcp_client.py ping` 核验连通与工具元数据。
 - **本地 STDIO 联调（可选）**：未配置远程 URL 时，通过 `scripts/mcp_server_wrapper.py` 自动拉起相邻仓库 `handaas-mcp-server` 下的专属服务；网关凭据保留在服务端 `.env` 中（可用 `HANDAAS_MCP_SERVER_ROOT` 与 `HANDAAS_UNIFIED_ENV` 指定路径），本 Skill 不读取、不复制、不打印密钥。
 - **查询边界与质量口径**：传入 `--dry-run` 仅使用离线样例验证链路、不消耗接口额度；省略 `--dry-run` 且连接配置就绪时将发起真实业务查询。所有示例命令中的 `output/` 路径均为本机输出目录，不包含在远端 Git 仓库中；`data.json` 在 `data_source.quality_report` 中分列章节覆盖率（`section_coverage_pct`）、各范围明细覆盖（`detail_coverage`）与字段完整率（`field_completeness`），并在 `data_source.call_usage` 记录调用统计与 `BILLING_UNKNOWN` 保护状态；分页与断点环境变量支持 `HANDAAS_TAIL_PAGES`（0–10，调整满足条件时的尾页补采上限）、`HANDAAS_STRATIFIED_PAGES=1`（超百页大样本场景按位置分段抽样）、`HANDAAS_CHECKPOINT_BATCH`（同自然日同条件复用已校验分页断点，存放在本机 `output/.page-checkpoints/`）。
@@ -52,7 +52,7 @@ export PATENT_MCP_TOKEN="<你的专属令牌>"
 ```bash
 python3 patent-skill/scripts/collect_data.py \
   --enterprise "示例新能源科技股份有限公司" --mode ip_audit --dry-run \
-  --output-dir patent-skill/output/v2/dry_demo --build
+  --output-dir patent-skill/output/dry_demo --build
 ```
 
 ### 2. 单企业专利布局与 FTO 初筛（Word + Excel + data.json）
@@ -60,7 +60,7 @@ python3 patent-skill/scripts/collect_data.py \
 ```bash
 python3 patent-skill/scripts/collect_data.py \
   --enterprise "比亚迪股份有限公司" \
-  --output-dir patent-skill/output/v2/patent_byd --build
+  --output-dir patent-skill/output/patent_byd --build
 ```
 
 ### 3. 技术主题赛道申请人格局与 FTO 清单（HTML看板 + Word + Excel + data.json）
@@ -68,7 +68,7 @@ python3 patent-skill/scripts/collect_data.py \
 ```bash
 python3 patent-skill/scripts/collect_data.py \
   --topic "固态电池" \
-  --output-dir patent-skill/output/v2/patent_topic_solid_battery --build
+  --output-dir patent-skill/output/patent_topic_solid_battery --build
 ```
 
 ### 4. 专利资产运营、年费续期预警与转让流向审计（Word + Excel + data.json）
@@ -76,7 +76,7 @@ python3 patent-skill/scripts/collect_data.py \
 ```bash
 python3 patent-skill/scripts/collect_data.py \
   --enterprise "比亚迪股份有限公司" --mode ip_audit \
-  --output-dir patent-skill/output/v2/patent_ip_audit_byd --build
+  --output-dir patent-skill/output/patent_ip_audit_byd --build
 ```
 
 ### 5. 多企专利布局与技术路线横向对标（Word + Excel + data.json）
@@ -84,7 +84,7 @@ python3 patent-skill/scripts/collect_data.py \
 ```bash
 python3 patent-skill/scripts/collect_data.py \
   --compare "宁德时代新能源科技股份有限公司,比亚迪股份有限公司,惠州亿纬锂能股份有限公司" \
-  --output-dir patent-skill/output/v2/patent_compare_battery --build
+  --output-dir patent-skill/output/patent_compare_battery --build
 ```
 
 发现同一转让日期存在重复记录时，可在企业分析、资产审计或多企对标命令中追加 `--transfer-recheck-pages 6`。该参数为每家企业的新增请求上限，支持 0 至 100，默认 0。可先用 `--max-pages` 或多企对标的 `--transfer-max-pages` 提高首轮页数。主查询页长至少为 10 时，自动计划在不同页长之间轮转，优先复核重复事件集中、切点有变化的页。已核齐日期跳过。连续至少 12 个有效复核页无新增，且每个未核齐日期均已复核至少 3 种页长时，结束本次自动补查。可用 `--transfer-recheck-page-sizes 37,48,31` 指定页长和顺序，按明确预算继续复核。复核只合并同一个自然日、同一主体、披露总量及日期位置均可核对的事件。使用同一个 `HANDAAS_CHECKPOINT_BATCH` 重跑可复用该批次已核验的页并推进预算允许的新页。报告说明实际新增量及待核对数，结构化结果逐日记录查实与缺口。
@@ -105,12 +105,12 @@ python3 scripts/collect_data.py --compare '宁德时代新能源科技股份有�
 ### 6. 交付检查
 
 ```bash
-python3 patent-skill/scripts/verify_gate.py patent-skill/output/v2/patent_byd
+python3 patent-skill/scripts/verify_gate.py patent-skill/output/patent_byd
 ```
 
-> 内置 V3 检查项，强制校验封面/字体/场景摘要、关键数字和「数据洞察」/文末两个附录/跨文件一致性/防泄露；含 HTML 看板的 `topic_landscape` 场景同步执行 `node --check` 内联 JS 语法校验与离线 SVG 校验。
+> 内置交付校验项，强制校验封面/字体/场景摘要、关键数字和「数据洞察」/文末两个附录/跨文件一致性/防泄露；含 HTML 看板的 `topic_landscape` 场景同步执行 `node --check` 内联 JS 语法校验与离线 SVG 校验。
 
-## 交付物矩阵（V3 规范）
+## 交付物矩阵
 
 **HTML 阅读顺序**　技术专题先交代专利检索量和纳入实施风险初筛的样本数，分列样本中的有效在权记录。技术分类和申请人分布可回查至专利清单，涉及实施风险时保留法律状态及其核对范围。
 
@@ -137,9 +137,9 @@ patent-skill/
 │   └── mcp-tools-reference.md     # MCP 工具参考 — patent-mcp-server
 └── scripts/
     ├── collect_data.py            # 数据采集、清洗、建模与 data.json 生成
-    ├── build_deliverables.py      # 按 V3 场景清单离线编译交付物
-    ├── verify_gate.py             # V3 交付物结构、图文、零截断与防泄露门禁
-    ├── install_charts.py          # 离线 ECharts 5.5.0 校验与安装
+    ├── build_deliverables.py      # 按场景清单离线编译交付物
+    ├── verify_gate.py             # 交付物结构、图文、零截断与防泄露门禁
+    ├── install_charts.py          # 离线 ECharts 校验与安装
     ├── mcp_client.py              # 专属单域 MCP 客户端
     ├── validate_config.py         # 环境与配置自检
     └── mcp_server_wrapper.py      # 本地 STDIO 服务安全启动器
