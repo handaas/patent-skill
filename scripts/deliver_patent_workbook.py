@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import pathlib
+import re
 import unicodedata
 from typing import Any, List, Mapping, Sequence
 
@@ -15,6 +16,25 @@ from openpyxl.worksheet.datavalidation import DataValidation
 from patent_fto_model import build_patent_fto_model
 from patent_forensics import build_patent_forensics
 
+
+_FTO_REVIEW_OPTIONS = '"待复核,需比对权利要求,需评估替代方案,暂未发现相关权利要求,需复核权利状态"'
+_FTO_SCREENING_LABELS = {
+    "重点排查(有效在权)": "有效，需比对权利要求",
+    "持续跟踪(审查中)": "审查中，待确认授权状态",
+    "低风险(已失效/驳回)": "已失效或驳回，需核对法律状态",
+}
+
+
+def _lifecycle_detail(value: Any) -> str:
+    text = str(value or "")
+    text = re.sub(r"^采集到 (\d+ 条专利(?:质押|转让)记录)", r"本次纳入 \1", text)
+    text = text.replace("采集年费队列", "本次纳入年费记录")
+    text = text.replace("已逾期/宽限期（<0天）", "已过应缴日 ")
+    text = text.replace("90天内紧急续费", "90 天内到期")
+    text = text.replace("建议优先核验高价值发明授权续缴状态", "可先核实发明授权专利的缴费状态。")
+    text = text.replace("采集驳回复审记录", "本次纳入驳回复审记录")
+    text = text.replace(" / 累计终止失效状态 ", "，累计终止或失效的专利 ")
+    return text
 
 _NAVY_FILL = PatternFill("solid", fgColor="FF0B3768")
 _WHITE_FILL = PatternFill("solid", fgColor="FFFFFFFF")
@@ -103,7 +123,7 @@ def _table(
         c.border = _BORDER
     if not rows:
         ws.merge_cells(start_row=start_row + 1, start_column=1, end_row=start_row + 1, end_column=len(headers))
-        c = ws.cell(start_row + 1, 1, "当前未返回明细记录。")
+        c = ws.cell(start_row + 1, 1, "本次无明细记录。")
         c.fill = _ZEBRA_FILL
         c.font = _MUTED_FONT
         for idx in range(1, len(headers) + 1):
@@ -119,13 +139,13 @@ def _table(
             safe_val = _excel_safe(val)
             cell = ws.cell(cur, c_i, safe_val)
             sval = str(safe_val)
-            if sval.startswith("重点排查"):
+            if sval == _FTO_SCREENING_LABELS["重点排查(有效在权)"]:
                 cell.fill = _RED_FILL
                 cell.font = _RED_FONT
-            elif sval.startswith("持续跟踪"):
+            elif sval == _FTO_SCREENING_LABELS["持续跟踪(审查中)"]:
                 cell.fill = _AMBER_FILL
                 cell.font = _AMBER_FONT
-            elif sval.startswith("低风险"):
+            elif sval == _FTO_SCREENING_LABELS["低风险(已失效/驳回)"]:
                 cell.fill = _GREEN_FILL
                 cell.font = _GREEN_FONT
             else:
@@ -144,60 +164,77 @@ def _table(
 def _build_topic_landscape_workbook(payload: Mapping[str, Any], model: Mapping[str, Any], forensics: Mapping[str, Any], output_path: pathlib.Path) -> pathlib.Path:
     wb = openpyxl.Workbook()
 
-    # Sheet 1: 技术赛道全景总览
+    # Sheet 1: 领域专利概览
     ws1 = wb.active
-    ws1.title = "技术赛道全景总览"
-    r = _banner(ws1, 3, f"「{model['subject_name']}」· 技术赛道专利全景与 FTO 初筛总览", model["fto_disclaimer"])
-    ws1.cell(r, 1, "一、技术赛道核心指标").font = _SEC_FONT
+    ws1.title = "领域专利概览"
+    r = _banner(ws1, 3, f"「{model['subject_name']}」· 专利分布与 FTO 初筛", "基于公开检索样本。自由实施风险须由专利专业人员比对权利要求。")
+    ws1.cell(r, 1, "一、检索与样本统计").font = _SEC_FONT
     r = _table(
         ws1, r + 1,
         ["指标名称", "当前值", "口径说明"],
-        [[k["label"], k["value"], k["hint"]] for k in (model.get("kpis") or [])],
+        [[
+            "前 3 位申请人合计占比" if k["label"] == "头部申请人CR3" else k["label"],
+            k["value"],
+            str(k.get("hint") or "").replace("检索命中的公开专利总数", "查得的公开专利总数"),
+        ] for k in (model.get("kpis") or [])],
         [24, 24, 56],
         wrap_cols={3},
     )
-    ws1.cell(r, 1, "二、专利类型与 FTO 有效性分桶").font = _SEC_FONT
+    ws1.cell(r, 1, "二、样本类型与法律状态").font = _SEC_FONT
     t_rows = [[x.get("名称/类型/状态/年份"), x.get("数量"), "专利类型构成"] for x in (model.get("type_stat") or [])]
-    v_rows = [[x.get("有效性"), x.get("数量"), "FTO 法律有效性分桶"] for x in (model.get("validity_stat") or [])]
+    v_rows = [[x.get("有效性"), x.get("数量"), "专利法律状态"] for x in (model.get("validity_stat") or [])]
     r = _table(ws1, r + 1, ["分类/有效性维度", "样本件数", "统计属性"], t_rows + v_rows, [26, 16, 48], center_cols={2})
-    ws1.cell(r, 1, "三、技术赛道态势与 FTO 初筛结论").font = _SEC_FONT
-    tf_rows = [
-        [f"[{f.get('severity')}] {f.get('category')}", f"{f.get('title')}；{f.get('detail')}", f.get("action")]
-        for f in (forensics.get("topic_findings") or [])
-    ]
+    ws1.cell(r, 1, "三、FTO 初筛要点").font = _SEC_FONT
+    topic_categories = {
+        "头部申请人竞争格局": ("申请人分布", "优先比对申请量较多的申请人持有的有效专利。"),
+        "FTO 法律有效性分层": ("样本法律状态", "核对有效专利的权利要求，并跟踪审查中的申请。"),
+        "技术壁垒与 IPC 分支聚集": ("发明类型与 IPC 分类", "按产品涉及的 IPC 小类补充检索，核对相关权利要求。"),
+        "该领域申请活跃节奏": ("年度申请分布", "后续有新公开记录时更新近年统计。"),
+        "分年专利申请量": ("分年专利申请量", "后续有新公开记录时更新近年统计。"),
+    }
+    tf_rows = []
+    for finding in forensics.get("topic_findings") or []:
+        category, action = topic_categories.get(finding.get("category"), (finding.get("category"), finding.get("action")))
+        summary = str(finding.get("title") or "")
+        detail = str(finding.get("detail") or "")
+        if finding.get("category") == "FTO 法律有效性分层":
+            detail = "法律状态只能用于确定复核顺序。"
+        summary = summary.replace("（Top1「", "（第一位「")
+        detail = detail.replace("前三梯队：", "前三位：")
+        tf_rows.append([category, "。".join(part for part in (summary, detail) if part), action])
     _table(ws1, r + 1, ["维度", "客观依据与结论", "FTO 与研发建议"], tf_rows, [24, 48, 48], wrap_cols={2, 3})
     ws1.freeze_panes = "A6"
 
     # Sheet 2: 逐件检索与FTO核验 (up to 50 patents)
     ws2 = wb.create_sheet("逐件检索与FTO核验")
     records = list(model.get("search_records") or [])
-    r2 = _banner(ws2, 11, f"「{model['subject_name']}」· 赛道专利逐件 FTO 初筛台账（{len(records)} 件）", "可在 K 列切换人工 FTO 复核结论（公开法律状态初判不替代权利要求比对）。")
+    r2 = _banner(ws2, 11, f"「{model['subject_name']}」· 该领域专利逐件 FTO 初筛台账（{len(records)} 件）", "K 列记录人工复核结果。自由实施风险须比对权利要求。")
     sr_rows = [
         [
             x.get("专利名称"), x.get("申请号"), x.get("公开/公告号"), x.get("申请人"),
             x.get("专利类型"), x.get("IPC分类号"), x.get("申请日期"), x.get("法律状态"),
-            x.get("FTO风险初判"), x.get("代理机构"), "待复核",
+            _FTO_SCREENING_LABELS.get(x.get("FTO风险初判"), x.get("FTO风险初判")), x.get("代理机构"), "待复核",
         ]
         for x in records
     ]
     _table(
         ws2, r2,
-        ["专利名称", "申请号", "公开/公告号", "申请人", "专利类型", "IPC分类号", "申请日期", "法律状态", "FTO风险初判", "代理机构", "人工FTO复核"],
+        ["专利名称", "申请号", "公开/公告号", "申请人", "专利类型", "IPC分类号", "申请日期", "法律状态", "待核对事项", "代理机构", "FTO 复核结果"],
         sr_rows,
         [32, 18, 16, 26, 12, 22, 13, 18, 18, 22, 15],
         wrap_cols={1, 4, 6, 10},
         center_cols={2, 3, 5, 7, 9, 11},
     )
     if sr_rows:
-        dv = DataValidation(type="list", formula1='"待复核,高危阻断,需规避设计,无冲突风险,公有可借鉴"', allow_blank=True)
+        dv = DataValidation(type="list", formula1=_FTO_REVIEW_OPTIONS, allow_blank=True)
         ws2.add_data_validation(dv)
         dv.add(f"K5:K{4 + len(sr_rows)}")
     ws2.freeze_panes = "A5"
 
-    # Sheet 3: 头部申请人竞争榜单
-    ws3 = wb.create_sheet("头部申请人竞争榜单")
+    # Sheet 3: 申请人排名
+    ws3 = wb.create_sheet("申请人排名")
     apps = list(model.get("applicant_leaderboard") or [])
-    r3 = _banner(ws3, 8, f"「{model['subject_name']}」· 头部申请人竞争梯队榜单", f"共统计前 {len(apps)} 家活跃申请主体（按样本件数与有效在权件数降序）")
+    r3 = _banner(ws3, 8, f"「{model['subject_name']}」· 样本专利申请人排名", f"列出 {len(apps)} 家申请人，按样本件数、有效专利件数排序。")
     _table(
         ws3, r3,
         ["排名", "申请人名称", "样本专利数", "样本占比", "有效在权件数", "审查中件数", "发明型件数", "最新申请年"],
@@ -214,18 +251,18 @@ def _build_topic_landscape_workbook(payload: Mapping[str, Any], model: Mapping[s
     ws4.cell(r4, 1, "一、样本年度专利申请趋势（分类型）").font = _SEC_FONT
     app_rows = [[x.get("年份"), x.get("发明申请"), x.get("发明授权"), x.get("实用新型"), x.get("外观设计")] for x in (model.get("apply_trend") or [])]
     r4 = _table(ws4, r4 + 1, ["年份", "发明申请", "发明授权", "实用新型", "外观设计"], app_rows, [14, 16, 16, 16, 16], center_cols={1, 2, 3, 4, 5})
-    ws4.cell(r4, 1, "二、核心 IPC 技术分支分布 TOP12").font = _SEC_FONT
+    ws4.cell(r4, 1, "二、样本中最常见的 12 个 IPC 技术分支").font = _SEC_FONT
     ipc_rows = [[x["ipc"], x["count"], x["share_pct"], "样本涉及该技术分支专利数", ""] for x in (model.get("ipc_dist") or [])]
     _table(ws4, r4 + 1, ["IPC 技术分支", "样本件数", "样本占比", "说明", ""], ipc_rows, [18, 14, 14, 34, 10], center_cols={1, 2, 3})
     ws4.freeze_panes = "A5"
 
     # Sheet 5: 法律状态与代理机构分布
     ws5 = wb.create_sheet("法律状态与代理机构分布")
-    r5 = _banner(ws5, 3, f"「{model['subject_name']}」· 细粒度法律状态与赛道活跃代理机构", "基于当前检索样本汇总")
-    ws5.cell(r5, 1, "一、细粒度法律状态分布").font = _SEC_FONT
+    r5 = _banner(ws5, 3, f"「{model['subject_name']}」· 法律状态与该领域活跃代理机构", "基于当前检索样本汇总")
+    ws5.cell(r5, 1, "一、法律状态分布").font = _SEC_FONT
     st_rows = [[x.get("名称/类型/状态/年份"), x.get("数量"), "原始公开法律状态"] for x in (model.get("status_stat") or [])]
     r5 = _table(ws5, r5 + 1, ["法律状态", "样本件数", "说明"], st_rows, [38, 14, 32], wrap_cols={1}, center_cols={2})
-    ws5.cell(r5, 1, "二、赛道活跃专利代理机构排行").font = _SEC_FONT
+    ws5.cell(r5, 1, "二、该领域活跃专利代理机构排行").font = _SEC_FONT
     ag_rows = [[a.get("agency"), int(a.get("count") or 0), a.get("share_pct")] for a in (forensics.get("agency_concentration") or [])]
     _table(ws5, r5 + 1, ["代理机构名称", "代理件数", "样本占比"], ag_rows, [42, 16, 16], wrap_cols={1}, center_cols={2, 3})
     ws5.freeze_panes = "A5"
@@ -253,8 +290,8 @@ def build_patent_workbook(payload: Mapping[str, Any], output_path: str | pathlib
     # Sheet 1: 专利结构与FTO初筛总览
     ws1 = wb.active
     ws1.title = "专利结构与FTO初筛总览"
-    r = _banner(ws1, 4, f"{model['subject_name']} · 专利资产存量与 FTO 初筛总览", model["fto_disclaimer"])
-    ws1.cell(r, 1, "一、累计专利存量统计（申请/授权严格独立）").font = _SEC_FONT
+    r = _banner(ws1, 4, f"{model['subject_name']} · 专利存量与 FTO 初筛", "按公开登记统计。自由实施风险须由专利专业人员比对权利要求。")
+    ws1.cell(r, 1, "一、累计专利数").font = _SEC_FONT
     r += 1
     skv_rows = [[k, v] for k, v in (model.get("stats_kv") or {}).items()]
     r = _table(ws1, r, ["统计维度", "数值"], skv_rows, [28, 32])
@@ -262,29 +299,29 @@ def build_patent_workbook(payload: Mapping[str, Any], output_path: str | pathlib
     r += 1
     t_rows = [[x.get("名称/类型/状态/年份"), x.get("数量")] for x in (model.get("type_stat") or [])]
     r = _table(ws1, r, ["专利类型", "累计件数"], t_rows, [28, 22], center_cols={2})
-    ws1.cell(r, 1, "三、质押 / 缴费 / 转让 / 驳回扩展探测计次").font = _SEC_FONT
+    ws1.cell(r, 1, "三、质押、年费、转让和驳回记录").font = _SEC_FONT
     r += 1
     ec_rows = [[x.get("dimension"), x.get("count")] for x in (model.get("ext_counts") or [])]
-    _table(ws1, r, ["扩展风控线索", "已采条数"], ec_rows, [28, 22], center_cols={2})
+    _table(ws1, r, ["事项", "本次纳入条数"], ec_rows, [28, 22], center_cols={2})
     ws1.freeze_panes = "A5"
 
     # Sheet 2: 逐件检索与FTO人工核验
     ws2 = wb.create_sheet("逐件检索与FTO核验")
-    r = _banner(ws2, 8, f"{model['subject_name']} · 专利明细检索与人工 FTO 比对清单", "可在 H 列切换专利代理师/法务人工 FTO 初筛结论（公开字段不替代权利要求比对）。")
+    r = _banner(ws2, 8, f"{model['subject_name']} · 专利明细检索与人工 FTO 比对清单", "H 列记录专利代理师或法务的复核结果。自由实施风险须比对权利要求。")
     sr_rows = [
-        [x.get("专利名称"), x.get("申请号"), x.get("申请人"), x.get("专利类型"), x.get("申请日期"), x.get("法律状态"), x.get("代理机构"), "待初筛"]
+        [x.get("专利名称"), x.get("申请号"), x.get("申请人"), x.get("专利类型"), x.get("申请日期"), x.get("法律状态"), x.get("代理机构"), "待复核"]
         for x in (model.get("search_records") or [])
     ]
-    _table(ws2, r, ["专利名称", "申请号", "申请人", "专利类型", "申请日期", "法律状态", "代理机构", "FTO人工初筛状态"], sr_rows, [32, 20, 26, 14, 14, 16, 22, 18], wrap_cols={1, 3, 7}, center_cols={2, 4, 5, 8})
+    _table(ws2, r, ["专利名称", "申请号", "申请人", "专利类型", "申请日期", "法律状态", "代理机构", "FTO 复核进度"], sr_rows, [32, 20, 26, 14, 14, 16, 22, 18], wrap_cols={1, 3, 7}, center_cols={2, 4, 5, 8})
     if sr_rows:
-        dv = DataValidation(type="list", formula1='"待初筛,核心关联,需规避设计,无冲突风险,已失效"', allow_blank=True)
+        dv = DataValidation(type="list", formula1=_FTO_REVIEW_OPTIONS, allow_blank=True)
         ws2.add_data_validation(dv)
         dv.add(f"H5:H{4 + len(sr_rows)}")
     ws2.freeze_panes = "A5"
 
     # Sheet 3: 申请与授权年度趋势
     ws3 = wb.create_sheet("申请与授权年度趋势")
-    r = _banner(ws3, 5, f"{model['subject_name']} · 年度申请趋势与年度授权趋势（独立统计）", "两者属于不同申请批次队列，不逐行相除作为转化率或授权率。")
+    r = _banner(ws3, 5, f"{model['subject_name']} · 年度申请趋势与年度授权趋势（独立统计）", "申请量按申请年份统计，授权量按授权年份统计。计算授权率须追踪同批申请。")
     ws3.cell(r, 1, "一、专利年度申请公开趋势").font = _SEC_FONT
     r += 1
     app_rows = [[x.get("年份"), x.get("发明申请"), x.get("发明授权"), x.get("实用新型"), x.get("外观设计")] for x in (model.get("apply_trend") or [])]
@@ -295,42 +332,63 @@ def build_patent_workbook(payload: Mapping[str, Any], output_path: str | pathlib
     _table(ws3, r, ["年份", "发明申请", "发明授权", "实用新型", "外观设计"], gr_rows, [14, 16, 16, 16, 16], center_cols={1, 2, 3, 4, 5})
     ws3.freeze_panes = "A5"
 
-    # Sheet 4: 法律状态与有效性分桶
-    ws4 = wb.create_sheet("法律状态与有效性分桶")
-    r = _banner(ws4, 3, f"{model['subject_name']} · 专利有效性分桶与细粒度法律状态", "有效率分母剔除转移/变更等程序性状态。")
-    ws4.cell(r, 1, "一、有效性分桶统计").font = _SEC_FONT
+    # Sheet 4: 专利法律状态
+    ws4 = wb.create_sheet("专利法律状态")
+    r = _banner(ws4, 3, f"{model['subject_name']} · 专利有效性与法律状态", "计算有效率时，基数排除专利转移、变更等程序性记录。")
+    ws4.cell(r, 1, "一、按有效性统计").font = _SEC_FONT
     r += 1
     v_rows = [[x.get("有效性"), x.get("数量")] for x in (model.get("validity_stat") or [])]
-    r = _table(ws4, r, ["有效性分桶", "件数"], v_rows, [26, 18], center_cols={2})
-    ws4.cell(r, 1, "二、细粒度法律状态分布").font = _SEC_FONT
+    r = _table(ws4, r, ["有效性", "件数"], v_rows, [26, 18], center_cols={2})
+    ws4.cell(r, 1, "二、法律状态分布").font = _SEC_FONT
     r += 1
     st_rows = [[x.get("名称/类型/状态/年份"), x.get("数量")] for x in (model.get("status_stat") or [])]
     _table(ws4, r, ["原始法律状态", "件数"], st_rows, [38, 18], wrap_cols={1}, center_cols={2})
     ws4.freeze_panes = "A5"
 
-    # Sheet 5: 质押转让缴费与驳回线索
-    ws5 = wb.create_sheet("质押转让缴费与驳回线索")
-    r = _banner(ws5, 5, f"{model['subject_name']} · 专利质押 / 年费 / 权属转让 / 驳回失效专项线索", "来自专利专项扩展数据实采记录。")
+    # Sheet 5: 质押、转让、年费与驳回
+    ws5 = wb.create_sheet("质押、转让、年费与驳回")
+    r = _banner(ws5, 5, f"{model['subject_name']} · 专利质押、年费、权属转让与驳回记录", "记录来自公开专利登记。")
     ext_rows: List[List[Any]] = []
-    for tag, items in (
-        ("专利质押", model.get("pledge_records")),
-        ("专利转让", model.get("transfer_records")),
-        ("专利缴费", model.get("fee_records")),
-        ("专利驳回", model.get("rejection_records")),
-    ):
-        for item in (items or []):
-            kvs = [(k, _excel_safe(v)) for k, v in item.items() if v not in (None, "", [], {})]
-            ext_rows.append([
-                tag,
-                kvs[0][1] if len(kvs) > 0 else "-",
-                kvs[1][1] if len(kvs) > 1 else "-",
-                kvs[2][1] if len(kvs) > 2 else "-",
-                "｜".join(f"{k}: {v}" for k, v in kvs[3:6]) or "-",
-            ])
-    _table(ws5, r, ["线索类型", "专利号/名称", "关键主体/状态", "日期/费用", "补充详情"], ext_rows, [16, 26, 26, 20, 38], wrap_cols={2, 3, 5}, center_cols={1})
+    for item in (model.get("pledge_records") or []):
+        ext_rows.append([
+            "专利质押",
+            f"{_excel_safe(item.get('patentName'))}（{_excel_safe(item.get('patentApplicationNum'))}）",
+            f"质权人：{_excel_safe(item.get('patentPledgee'))}｜状态：{_excel_safe(item.get('calPatentLegalStatus'))}",
+            _excel_safe(item.get("pledgeRegDate")),
+            f"类型：{_excel_safe(item.get('patentType'))}｜申请日：{_excel_safe(item.get('patentApplicationDate'))}",
+        ])
+    for item in (model.get("fee_records") or [])[:300]:
+        rem = item.get("patentPaidRemainDateNum")
+        rem_lbl = f"已逾期 {abs(int(rem))} 天" if isinstance(rem, (int, float)) and rem < 0 else (f"剩余 {int(rem)} 天" if isinstance(rem, (int, float)) else "-")
+        ext_rows.append([
+            "专利年费",
+            f"{_excel_safe(item.get('patentName'))}（{_excel_safe(item.get('patentApplicationNum'))}）",
+            f"类型：{_excel_safe(item.get('patentType'))}｜状态：{_excel_safe(item.get('calPatentLegalStatus'))}",
+            f"应缴日：{_excel_safe(item.get('patentPaidDate'))}（{rem_lbl}）",
+            f"公开号：{_excel_safe(item.get('patentPubNum'))}｜申请日：{_excel_safe(item.get('patentApplicationDate'))}",
+        ])
+    for item in (model.get("transfer_records") or [])[:300]:
+        ext_rows.append([
+            "专利转让",
+            f"{_excel_safe(item.get('patentName'))}（{_excel_safe(item.get('patentApplicationNum'))}）",
+            f"转出：{_excel_safe(item.get('transferorList'))} → 受让：{_excel_safe(item.get('assigneeList'))}",
+            _excel_safe(item.get("patentTransferDate")),
+            f"类型：{_excel_safe(item.get('patentType'))}｜状态：{_excel_safe(item.get('calPatentLegalStatus'))}",
+        ])
+    for item in (model.get("rejection_records") or [])[:200]:
+        rem = item.get("patentRejectedRemainDateNum")
+        rem_lbl = f"复审剩余 {int(rem)} 天" if isinstance(rem, (int, float)) else "-"
+        ext_rows.append([
+            "专利驳回",
+            f"{_excel_safe(item.get('patentName'))}（{_excel_safe(item.get('patentApplicationNum'))}）",
+            f"代理：{_excel_safe(item.get('patentAgency'))}｜状态：{_excel_safe(item.get('calPatentLegalStatus'))}",
+            f"驳回日：{_excel_safe(item.get('patentRejectedDate'))}（{rem_lbl}）",
+            f"类型：{_excel_safe(item.get('patentType'))}｜申请日：{_excel_safe(item.get('patentApplicationDate'))}",
+        ])
+    _table(ws5, r, ["线索类型", "专利名称与申请号", "关键主体/状态", "日期与倒计时", "补充详情"], ext_rows, [14, 34, 34, 24, 34], wrap_cols={2, 3, 4, 5}, center_cols={1})
     ws5.freeze_panes = "A5"
 
-    # Sheet 6: 专利质量护城河与权属关联核查
+    # Sheet 6: 专利构成与权属关联核查
     ds_enabled = (payload.get("data_source") or {}).get("enabled_modules") or {}
     deep_on = bool(
         forensics.get("deep_probe_enabled")
@@ -339,15 +397,15 @@ def build_patent_workbook(payload: Mapping[str, Any], output_path: str | pathlib
     )
     fkpis = forensics.get("summary_kpis") or {}
     own = forensics.get("ownership_breakdown") or {}
-    ws6 = wb.create_sheet("专利质量护城河与权属核查" if deep_on else "专利质量护城河与代理结构")
+    ws6 = wb.create_sheet("专利构成与权属核查" if deep_on else "专利构成与代理结构")
     r = _banner(
         ws6,
         6 if deep_on else 5,
-        f"{model['subject_name']} · 专利含金量、代理集中度" + ("及权属相对方关联核查" if deep_on else "及生命周期风险画像"),
-        str(forensics.get("moat_note") or ""),
+        f"{model['subject_name']} · 授权专利构成、代理机构分布" + ("及权属相对方关联核查" if deep_on else "与权利维护记录"),
+        "累计申请和授权可能来自不同批次，不能用两者相除计算授权率。",
     )
 
-    ws6.cell(r, 1, "一、专利质量护城河与权属核心指标（严守申请与授权分列口径）").font = _SEC_FONT
+    ws6.cell(r, 1, "一、专利构成与权属核心指标（申请与授权分别列示）").font = _SEC_FONT
     r += 1
     row3_note = (
         f"已核查相对方 {fkpis.get('probed_counterparties', 0)} 家（内部关联 {fkpis.get('affiliate_counterparties', 0)} 家）"
@@ -355,22 +413,22 @@ def build_patent_workbook(payload: Mapping[str, Any], output_path: str | pathlib
         else "统计范围基于专利质押、转让及驳回记录"
     )
     meta_rows = [
-        ["授权及非纯申请存量基数", str(fkpis.get("granted_total", 0)), "发明授权占授权存量比", _excel_safe(fkpis.get("invention_grant_share_pct", "-")), "仅授权与有效/外观对比，不直接用发明授权除发明申请"],
-        ["独权申请 / 联合研发", f"独权 {own.get('sole_count', 0)} / 共研 {own.get('joint_count', 0)}", "联合研发占比", _excel_safe(own.get('joint_ratio_pct', '-')), _excel_safe(f"主要共同申请人：{own.get('top_co_applicants', '-')}")],
-        ["主导专利代理机构", _excel_safe(fkpis.get("top_agency", "-")), "质押/转让/驳回信号数", str(fkpis.get("pledge_transfer_alerts", 0)), _excel_safe(row3_note)],
+        ["发明授权、实用新型与外观设计合计", str(fkpis.get("granted_total", 0)), "发明授权占比", _excel_safe(fkpis.get("invention_grant_share_pct", "-")), "发明授权件数除以本行所列三类专利合计。"],
+        ["独立申请与共同申请", f"独立 {own.get('sole_count', 0)} 件 / 共同 {own.get('joint_count', 0)} 件", "共同申请占比", _excel_safe(own.get('joint_ratio_pct', '-')), _excel_safe(f"主要共同申请人：{own.get('top_co_applicants', '-')}")],
+        ["代理件数最多的机构", _excel_safe(fkpis.get("top_agency", "-")), "质押、转让与驳回记录数", str(fkpis.get("pledge_transfer_alerts", 0)), _excel_safe(row3_note)],
     ]
-    r = _table(ws6, r, ["核心指标", "统计/内容", "结构指标", "数值/比例", "合规口径与核验备注"], meta_rows, [24, 24, 22, 16, 48], wrap_cols={2, 5}, center_cols={4})
+    r = _table(ws6, r, ["核心指标", "统计/内容", "结构指标", "数值/比例", "统计说明"], meta_rows, [24, 24, 22, 16, 48], wrap_cols={2, 5}, center_cols={4})
 
-    ws6.cell(r, 1, "二、专利代理机构集中度与生命周期风险画像").font = _SEC_FONT
+    ws6.cell(r, 1, "二、代理机构分布与专利权利维护").font = _SEC_FONT
     r += 1
     ag_rows = [[_excel_safe(a.get("agency")), int(a.get("count") or 0), _excel_safe(a.get("share_pct"))] for a in (forensics.get("agency_concentration") or [])]
     r = _table(ws6, r, ["合作专利代理机构", "代理专利件数（样本）", "占样本比重"], ag_rows, [42, 22, 18], wrap_cols={1}, center_cols={2, 3})
 
-    lr_rows = [[_excel_safe(x.get("category")), int(x.get("count") or 0), _excel_safe(x.get("detail"))] for x in (forensics.get("lifecycle_risks") or [])]
-    r = _table(ws6, r, ["生命周期/质押风险维", "涉及记录数", "核查关注要点"], lr_rows, [24, 16, 72], wrap_cols={3}, center_cols={2})
+    lr_rows = [[_excel_safe(x.get("category")), int(x.get("count") or 0), _lifecycle_detail(x.get("detail"))] for x in (forensics.get("lifecycle_risks") or [])]
+    r = _table(ws6, r, ["事项", "涉及记录数", "记录说明"], lr_rows, [24, 16, 72], wrap_cols={3}, center_cols={2})
 
     if deep_on:
-        ws6.cell(r, 1, "三、联合申请/受让/质权交易方工商关联核查（内部集团流转 vs 外部第三方）").font = _SEC_FONT
+        ws6.cell(r, 1, "三、共同申请人、受让方及质权人的工商关系").font = _SEC_FONT
         r += 1
         cp_rows = [
             [
@@ -383,7 +441,7 @@ def build_patent_workbook(payload: Mapping[str, Any], output_path: str | pathlib
             ]
             for c in (forensics.get("counterparty_matrix") or [])
         ]
-        _table(ws6, r, ["相对方主体名称", "专利关系角色", "共现/交易次数", "工商状态", "关联归属定性", "1–4级股权/实控人/高管证据链"], cp_rows, [32, 20, 14, 14, 22, 42], wrap_cols={1, 6}, center_cols={2, 3, 4, 5})
+        _table(ws6, r, ["相对方主体名称", "专利关系角色", "共现/交易次数", "工商状态", "关联归属定性", "股权、实控人及高管关联依据"], cp_rows, [32, 20, 14, 14, 22, 42], wrap_cols={1, 6}, center_cols={2, 3, 4, 5})
     ws6.freeze_panes = "A5"
 
     out.parent.mkdir(parents=True, exist_ok=True)

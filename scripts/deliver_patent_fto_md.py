@@ -19,11 +19,11 @@ def render_patent_fto_markdown(payload: Mapping[str, Any]) -> str:
 
     if model.get("mode") == "topic_landscape":
         lines: List[str] = [
-            f"# 技术赛道专利全景与 FTO 初筛简报 · {model.get('subject_name', '-')}",
+            f"# 专利分布与 FTO 初筛简报 · {model.get('subject_name', '-')}",
             "",
             f"> **声明与口径边界**：{model.get('fto_disclaimer', '-')}",
             "",
-            "## 一、赛道核心指标",
+            "## 一、该领域核心指标",
             "",
         ]
         for m in (model.get("kpis") or []):
@@ -33,7 +33,7 @@ def render_patent_fto_markdown(payload: Mapping[str, Any]) -> str:
             lines.append(
                 f"{i}. **{a.get('applicant', '-')}**：样本 {a.get('count', 0)} 件（{a.get('share_pct', '-')}）｜有效在权 {a.get('valid', 0)} 件｜发明型 {a.get('invention', 0)} 件｜最新申请 {a.get('latest_year', '-')}"
             )
-        lines.extend(["", "## 三、FTO 法律有效性分桶", ""])
+        lines.extend(["", "## 三、FTO 法律状态", ""])
         for v in (model.get("validity_stat") or []):
             lines.append(f"- **{v.get('有效性', '-')}**：{v.get('数量', '-')} 件")
         lines.extend(["", "## 四、重点检索专利 Top 10", ""])
@@ -48,7 +48,7 @@ def render_patent_fto_markdown(payload: Mapping[str, Any]) -> str:
         lines.extend([
             "",
             "---",
-            f"注：{forensics.get('methodology', '')} 完整 50 件 FTO 筛查台账与交互图谱请查阅同目录 `.xlsx` 与 `.html`。",
+            f"注：{forensics.get('methodology', '')} 完整 {len(records)} 件 FTO 筛查台账与交互图谱请查阅同目录 `.xlsx` 与 `.html`。",
         ])
         return "\n".join(lines).rstrip() + "\n"
 
@@ -86,7 +86,7 @@ def render_patent_fto_markdown(payload: Mapping[str, Any]) -> str:
     own = forensics.get("ownership_breakdown") or {}
     lines.extend([
         "",
-        "## 五、专利质量护城河、权属归属与关联流转核查" if deep_on else "## 五、专利质量护城河与代理结构",
+        "## 五、专利构成、权属与关联流转核查" if deep_on else "## 五、专利构成与代理结构",
         "",
         f"- **技术含金量（仅授权存量口径）**：{forensics.get('moat_note', '-')}",
         f"- **独立 vs 联合申请**：独权 {own.get('sole_count', 0)} 件｜联合研发 {own.get('joint_count', 0)} 件（联合占比 {own.get('joint_ratio_pct', '-')}；主要合作方：{own.get('top_co_applicants', '-')}）",

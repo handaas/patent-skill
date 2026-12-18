@@ -31,7 +31,7 @@ def build_patent_fto_model(payload: Mapping[str, Any], *, dry_run: bool = False)
     core = payload.get("core_analysis") or {}
     mode = str(subj.get("mode") or "enterprise")
     is_topic = mode == "topic_landscape"
-    canon = _s(subj.get("enterprise") or subj.get("keywords") or subj.get("match_raw"), "技术赛道检索" if is_topic else "目标企业")
+    canon = _s(subj.get("enterprise") or subj.get("keywords") or subj.get("match_raw"), "技术领域检索" if is_topic else "目标企业")
     requires_confirm = bool(subj.get("requires_confirmation"))
 
     stats_kv = dict(core.get("patent_stats") or {})
@@ -51,7 +51,7 @@ def build_patent_fto_model(payload: Mapping[str, Any], *, dry_run: bool = False)
     rejection_records = [dict(r) for r in (core.get("rejection_records") or []) if isinstance(r, Mapping)]
 
     disclaimer = (
-        "本技术赛道全景与 FTO 初筛清单基于公开专利检索样本汇总申请人格局、类型结构、法律状态与 IPC 技术分支，"
+        "本技术领域全景与 FTO 初筛清单基于公开专利检索样本汇总申请人格局、类型结构、法律状态与 IPC 技术分支，"
         "供研发立项与自由实施风险初筛参考，不构成正式法律意见书；核心阻断专利仍须逐件比对权利要求书。"
         if is_topic
         else "本清单与诊断看板仅作公开专利存量、法律状态及质押/缴费/转让/驳回线索初筛，不构成正式 FTO（自由实施）法律意见书；"

@@ -224,7 +224,7 @@ def _extract_findings(report: Mapping[str, Any]) -> List[Dict[str, Any]]:
         for tf in (f.get("topic_findings") or [])[:5]:
             out.append(_mk(
                 str(tf.get("severity") or "核心发现"), conf, cs,
-                str(tf.get("category") or "技术赛道态势"),
+                str(tf.get("category") or "技术领域态势"),
                 str(tf.get("title") or "-"),
                 str(tf.get("detail") or "-"),
                 str(tf.get("action") or "针对核心有效专利逐件核查权利要求并制定规避设计方案"),
@@ -235,7 +235,7 @@ def _extract_findings(report: Mapping[str, Any]) -> List[Dict[str, Any]]:
     if moat and moat != "-":
         conf, cs = _detail_conf(0, gate, is_stats=True)
         out.append(_mk(
-            "核心发现", conf, cs, "发明专利护城河结构",
+            "核心发现", conf, cs, "发明专利授权情况",
             moat.split("；")[0],
             f"发明授权 {fk.get('invention_grant_count', '-')} 件 / 累计授权 {fk.get('granted_total', '-')} 件（占比 {fk.get('invention_grant_share_pct', '-')}），申请与授权严格分列",
             "聚焦核心主营技术领域的有效发明授权专利开展 FTO 自由实施与侵权规避排查",
@@ -249,7 +249,7 @@ def _extract_findings(report: Mapping[str, Any]) -> List[Dict[str, Any]]:
             "中关注", conf, cs, str(r0.get("category") or "专利生命周期风险"),
             f"识别 {len(risks)} 类权属/生命周期信号，首要：{r0.get('category', '-')}（{r0.get('count', 0)} 条）",
             str(r0.get("detail") or "-"),
-            "核查已质押专利解押条件、年费状态及高价值专利转让去向（区分集团内部划转与对外出让）",
+            "复核质押登记当前状态、年费状态及高价值专利转让去向（区分集团内部划转与对外出让）",
         ))
 
     ob = f.get("ownership_breakdown") if isinstance(f.get("ownership_breakdown"), Mapping) else {}
@@ -288,5 +288,5 @@ def synthesize_patent_conclusions(report: Dict[str, Any]) -> Dict[str, Any]:
         report,
         "patent_forensics",
         findings,
-        consolidated_limit_note="所有口径局限与样本边界已统一收口至本附录，结论严格基于已获取客观数据与标注置信度。",
+        consolidated_limit_note="各项指标的统计范围、资料来源和未披露事项见本附录。",
     )

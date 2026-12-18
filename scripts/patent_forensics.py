@@ -67,7 +67,7 @@ def extract_ip_counterparties(
                 if any(tok in str(k) for tok in ("受让", "转让", "权利人", "主体")) and v:
                     _bump(v, "转让交易方")
     for r in pledge_records:
-        for k in ("pledgeeList", "pledgorList", "质权人", "出质人", "pledgee", "iprPledgeeName", "pledgeeName"):
+        for k in ("patentPledgee", "pledgeeList", "pledgorList", "质权人", "出质人", "pledgee", "iprPledgeeName", "pledgeeName"):
             if k in r and r[k]:
                 _bump(r[k], "专利质权/出质方")
 
@@ -169,7 +169,7 @@ def _build_topic_landscape_forensics(core: Mapping[str, Any], topic_name: str, *
         topic_findings.append({
             "category": "头部申请人竞争格局",
             "severity": "中关注" if cr3_pct >= 45 else "核心发现",
-            "title": f"赛道公开专利 {tot_matches:,} 件，样本前 3 申请人合计占约 {cr3_pct:.1f}%（Top1「{top1['applicant']}」占 {top1['share_pct']}）",
+            "title": f"该领域公开专利 {tot_matches:,} 件，样本前 3 申请人合计占约 {cr3_pct:.1f}%（Top1「{top1['applicant']}」占 {top1['share_pct']}）",
             "detail": f"共识别 {len(applicants)} 家活跃申请主体；前三梯队：{top3_txt}。",
             "action": "围绕头部申请人持有的有效授权专利开展重点权利要求比对，评估专利交叉许可或绕道设计方案。",
         })
@@ -193,7 +193,7 @@ def _build_topic_landscape_forensics(core: Mapping[str, Any], topic_name: str, *
             "category": "技术壁垒与 IPC 分支聚集",
             "severity": "核心发现",
             "title": f"发明型专利占比约 {inv_pct:.1f}%（{inv_n}/{sample_n} 件），核心 IPC 分支聚焦于 {ipc_dist[0]['ipc'] if ipc_dist else '-'}",
-            "detail": f"高频 IPC 技术分支：{ipc_txt}；赛道活跃代理机构首位为「{top_agency_lbl}」。",
+            "detail": f"主要 IPC 分类：{ipc_txt}；该领域活跃代理机构首位为「{top_agency_lbl}」。",
             "action": "高发明占比意味底层材料/工艺壁垒较强，新产品研发立项前应在主力 IPC 小类开展精细化检索与规避设计。",
         })
 
@@ -201,7 +201,7 @@ def _build_topic_landscape_forensics(core: Mapping[str, Any], topic_name: str, *
     peak_cnt = int(tstats.get("peak_year_count") or 0)
     if peak_year != "-" and peak_cnt > 0:
         topic_findings.append({
-            "category": "赛道申请活跃节奏",
+            "category": "该领域申请活跃节奏",
             "severity": "提示参考",
             "title": f"样本申请高峰出现在 {peak_year} 年（{peak_cnt} 件），覆盖 {int(tstats.get('year_span_count') or 0)} 个年度",
             "detail": "受发明专利 18 个月早期公开滞后影响，近一年公开量可能低于实际提交量。",
@@ -239,7 +239,7 @@ def _build_topic_landscape_forensics(core: Mapping[str, Any], topic_name: str, *
             "sole_count": sample_n,
             "joint_count": 0,
             "joint_ratio_pct": "-",
-            "top_co_applicants": "赛道多主体全景检索",
+            "top_co_applicants": "该领域多主体全景检索",
         },
         "agency_concentration": agency_rows,
         "lifecycle_risks": [
@@ -248,7 +248,7 @@ def _build_topic_landscape_forensics(core: Mapping[str, Any], topic_name: str, *
         ],
         "counterparty_matrix": [],
         "probe_errors": [],
-        "methodology": "基于技术赛道公开专利检索样本，汇总头部申请人梯队、发明型技术壁垒占比、法律有效性 FTO 分层、年度申请趋势与 IPC 技术分支分布。",
+        "methodology": "基于技术领域公开专利检索样本，汇总头部申请人梯队、发明型技术壁垒占比、法律有效性 FTO 分层、年度申请趋势与 IPC 技术分支分布。",
     }
 
 
@@ -335,13 +335,29 @@ def build_patent_forensics(
 
     lifecycle_risks: List[Dict[str, Any]] = []
     if pledge_records:
-        lifecycle_risks.append({"category": "专利质押登记", "count": len(pledge_records), "detail": f"采集到 {len(pledge_records)} 条专利质押记录，需排查质权担保是否影响许可或并购交割"})
+        try:
+            from risk_time_split import split_patent_pledge_by_recency
+            pl_sp = split_patent_pledge_by_recency(pledge_records)
+            pl_cur, pl_hist = int(pl_sp.get("current_count") or 0), int(pl_sp.get("historical_count") or 0)
+            pl_detail = (
+                f"采集到 {len(pledge_records)} 条专利质押记录（近期登记 {pl_cur} 条、历史登记 {pl_hist} 条），"
+                "涉及相关专利的交易应逐件核验质押登记当前状态"
+            )
+        except Exception:
+            pl_detail = f"采集到 {len(pledge_records)} 条专利质押记录，需排查质权担保是否影响许可或并购交割"
+        lifecycle_risks.append({"category": "专利质押登记（时效分层）", "count": len(pledge_records), "detail": pl_detail})
+    if fee_records:
+        overdue_n = sum(1 for r in fee_records if _i(r.get("patentPaidRemainDateNum")) is not None and (_i(r.get("patentPaidRemainDateNum")) or 0) < 0)
+        urgent90_n = sum(1 for r in fee_records if _i(r.get("patentPaidRemainDateNum")) is not None and 0 <= (_i(r.get("patentPaidRemainDateNum")) or 0) <= 90)
+        lifecycle_risks.append({
+            "category": "专利年费续期与逾期预警",
+            "count": len(fee_records),
+            "detail": f"采集年费队列 {len(fee_records)} 条，其中已逾期/宽限期（<0天）{overdue_n} 条、90天内紧急续费 {urgent90_n} 条，建议优先核验高价值发明授权续缴状态",
+        })
     if transfer_records:
         lifecycle_risks.append({"category": "专利权属转让", "count": len(transfer_records), "detail": f"采集到 {len(transfer_records)} 条专利转让记录，需结合下表区分集团内部划转或外部受让/转让"})
     if rejection_records or terminated_cnt > 0:
-        lifecycle_risks.append({"category": "驳回与年费失效", "count": len(rejection_records) or terminated_cnt, "detail": f"驳回记录 {len(rejection_records)} 条 / 终止失效状态累计 {terminated_cnt} 件，建议结合缴费明细排除核心产品保护真空"})
-    if fee_records:
-        lifecycle_risks.append({"category": "专利年费维系明细", "count": len(fee_records), "detail": f"采集到 {len(fee_records)} 条缴费明细线索，可用于核对核心专利年费实缴持续性"})
+        lifecycle_risks.append({"category": "驳回复审与失效终止", "count": len(rejection_records) or terminated_cnt, "detail": f"采集驳回复审记录 {len(rejection_records)} 条 / 累计终止失效状态 {terminated_cnt} 件，建议结合代理机构分布与复审期限核查核心技术保护"})
 
     # 4. Classified Counterparty Matrix
     probe_result = probe_result or {}

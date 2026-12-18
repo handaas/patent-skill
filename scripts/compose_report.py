@@ -22,18 +22,15 @@ import datetime as dt
 import json
 import pathlib
 import re
-from typing import Any, Dict, List, Mapping, Optional, Sequence
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 # V2 compatibility guard: legacy V1 report.html/report.md renderer removed.
 def render_html(payload): return ''
 def render_markdown(payload): return ''
 def html_to_pdf(h, p): return None
-# V2 compatibility guard: legacy V1 report.html/report.md renderer removed.
-def render_html(payload): return ''
-def render_markdown(payload): return ''
-def html_to_pdf(h, p): return None
 
 
 
+from common import billing_unconfirmed, large_page_plan
 from common import REPORT_BANNER, REPORT_TYPE, attach_pagination, call_tool_once, collect_detail_pages, paid_call_scope, json_dumps, load_json_file, print_json
 import mcp_client
 def prepare_draft(payload): return payload
@@ -43,6 +40,24 @@ from patent_cross_probe import probe_ip_counterparties
 from patent_forensics import build_patent_forensics, extract_ip_counterparties
 from patent_conclusions import synthesize_patent_conclusions
 from patent_hygiene import clean_patent_payload, summarize_hygiene
+from patent_transfer_recheck import MAX_TRANSFER_RECHECK_PAGES, TRANSFER_TOOL as T_TRANSFER
+from patent_scenarios import (
+    _collect_peer_search_pages,
+    append_patent_search_disclosure,
+    append_transfer_disclosure,
+    build_ip_audit_dry_run_payload,
+    build_ip_audit_payload,
+    build_patent_risk_dual_track,
+    build_peer_compare_dry_run_payload,
+    build_peer_compare_payload,
+    collect_fee_pages,
+    collect_transfer_pages,
+    get_scenario_meta,
+    parse_compare_enterprises,
+    resolve_scenario_mode,
+    validate_transfer_counterparty_pages,
+    validate_transfer_recheck_page_sizes,
+)
 from deliver_patent_workbook import build_patent_workbook
 from deliver_patent_diag import render_patent_diag_html
 from deliver_patent_fto_md import render_patent_fto_markdown
@@ -55,7 +70,6 @@ T_SEARCH = "patent_bigdata_patent_search"
 T_STATS = "patent_bigdata_patent_stats"
 T_PLEDGE = "patent_bigdata_pledge_info"
 T_FEE = "patent_bigdata_fee_info"
-T_TRANSFER = "patent_bigdata_transfer_info"
 T_REJECTION = "patent_bigdata_rejection_info"
 
 
@@ -74,38 +88,62 @@ def _safe_filename(name: str) -> str:
 
 
 def generate_deliverables(payload: Dict[str, Any], out_dir: pathlib.Path) -> List[Dict[str, str]]:
-    """Produce FTO Screening Excel, Tech Diagnostic HTML & FTO Memo MD (Enterprise & Topic Landscape modes)."""
+    """Produce V3 mode-specific deliverables for Enterprise, Topic Landscape, IP Audit & Peer Compare modes."""
     out_dir.mkdir(parents=True, exist_ok=True)
+    scen_mode = resolve_scenario_mode(payload)
     subject = payload.get("subject") or {}
+    meta = get_scenario_meta(scen_mode)
+    from deliver_patent_scenarios import (
+        build_compare_workbook,
+        build_ip_audit_workbook,
+        build_patent_enterprise_docx,
+        build_patent_scenario_docx,
+        build_patent_topic_docx,
+        render_compare_html,
+        render_ip_audit_html,
+    )
+    if scen_mode in ("ip_audit", "compare"):
+        safe_name = _safe_filename(str(subject.get("enterprise") or subject.get("match_raw") or meta["label"]))
+        xlsx_path = out_dir / f"{meta['xlsx_prefix']}_{safe_name}.xlsx"
+        docx_path = out_dir / f"{meta['docx_prefix']}_{safe_name}.docx"
+        in_memory_html = render_ip_audit_html(payload) if scen_mode == "ip_audit" else render_compare_html(payload)
+        if scen_mode == "ip_audit":
+            build_ip_audit_workbook(payload, xlsx_path)
+        else:
+            build_compare_workbook(payload, xlsx_path)
+        build_patent_scenario_docx(payload, docx_path, flagship_html=in_memory_html)
+        deliverables = [
+            {"kind": "docx", "title": f"{meta['docx_prefix']}（Word可编辑专报）", "path": str(docx_path)},
+            {"kind": "xlsx", "title": f"{meta['xlsx_prefix']}（6-Sheet Excel）", "path": str(xlsx_path)},
+        ]
+        payload["deliverables"] = deliverables
+        return deliverables
+
     core = payload.setdefault("core_analysis", {})
     if "patent_fto" not in core:
         core["patent_fto"] = build_patent_fto_model(
             payload, dry_run=bool((payload.get("data_source") or {}).get("dry_run"))
         )
-    is_topic = subject.get("mode") == "topic_landscape"
-    safe_name = _safe_filename(str(subject.get("enterprise") or subject.get("keywords") or subject.get("match_raw") or ("技术赛道FTO" if is_topic else "目标企业")))
-    if is_topic:
-        xlsx_path = out_dir / f"技术赛道专利全景与FTO初筛台账_{safe_name}.xlsx"
-        html_path = out_dir / f"技术赛道专利全景与FTO看板_{safe_name}.html"
-        md_path = out_dir / f"技术赛道专利FTO初筛简报_{safe_name}.md"
-        xlsx_title = "技术赛道专利全景与FTO初筛台账（5-Sheet Excel）"
-        html_title = "技术赛道专利全景与FTO初筛看板（HTML）"
-        md_title = "技术赛道专利FTO初筛简报（Markdown）"
-    else:
-        xlsx_path = out_dir / f"专利布局与FTO初筛台账_{safe_name}.xlsx"
-        html_path = out_dir / f"专利技术图谱与法律状态看板_{safe_name}.html"
-        md_path = out_dir / f"专利FTO风险初筛简报_{safe_name}.md"
-        xlsx_title = "专利布局与FTO初筛台账（Excel）"
-        html_title = "专利技术图谱与法律状态交互看板（HTML）"
-        md_title = "专利FTO风险初筛简报（Markdown）"
+    is_topic = scen_mode == "topic_landscape"
+    safe_name = _safe_filename(str(subject.get("enterprise") or subject.get("keywords") or subject.get("match_raw") or ("技术领域FTO" if is_topic else "目标企业")))
+    xlsx_path = out_dir / f"{meta['xlsx_prefix']}_{safe_name}.xlsx"
+    docx_path = out_dir / f"{meta['docx_prefix']}_{safe_name}.docx"
     build_patent_workbook(payload, xlsx_path)
-    html_path.write_text(render_patent_diag_html(payload), encoding="utf-8")
-    md_path.write_text(render_patent_fto_markdown(payload), encoding="utf-8")
-    deliverables = [
-        {"kind": "xlsx", "title": xlsx_title, "path": str(xlsx_path)},
-        {"kind": "diag_html", "title": html_title, "path": str(html_path)},
-        {"kind": "fto_md", "title": md_title, "path": str(md_path)},
-    ]
+    deliverables = []
+    if is_topic:
+        from v2_visual_kit import enhance_flagship_html
+        html_path = out_dir / f"{meta['html_prefix']}_{safe_name}.html"
+        final_html = enhance_flagship_html(render_patent_diag_html(payload), payload)
+        html_path.write_text(final_html, encoding="utf-8")
+        build_patent_topic_docx(payload, docx_path, flagship_html=final_html)
+        deliverables.append({"kind": "cockpit_html", "title": f"{meta['html_prefix']}（交互+打印A4）", "path": str(html_path)})
+    else:
+        in_memory_html = render_patent_diag_html(payload)
+        build_patent_enterprise_docx(payload, docx_path, flagship_html=in_memory_html)
+    deliverables.extend([
+        {"kind": "docx", "title": f"{meta['docx_prefix']}（Word可编辑专报）", "path": str(docx_path)},
+        {"kind": "xlsx", "title": f"{meta['xlsx_prefix']}（Excel台账）", "path": str(xlsx_path)},
+    ])
     payload["deliverables"] = deliverables
     return deliverables
 
@@ -157,7 +195,7 @@ def _first_list(value: Any) -> List[Any]:
     if isinstance(value, list):
         return value
     if isinstance(value, dict):
-        for key in ("resultList", "list", "items", "records", "data"):
+        for key in ("resultList", "pledgePatentList", "rejectionPatentList", "list", "items", "records", "data"):
             if isinstance(value.get(key), list):
                 return value[key]
     return []
@@ -207,6 +245,9 @@ def _int(value: Any) -> Optional[int]:
 def _safe_call(tool: str, arguments: Dict[str, Any]) -> Any:
     try:
         result = call_tool_once(mcp_client.call_tool, tool, arguments)
+        pending = billing_unconfirmed(result)
+        if pending:
+            return pending
         # Detect API error responses (405, etc.) and return error marker
         if _is_api_error(result):
             return {"_error": "API错误", "_raw": result}
@@ -223,7 +264,10 @@ def _safe_total(payload: Any) -> Any:
     return None
 
 
-def _collect_detail_pages(tool: str, arguments: Dict[str, Any], max_pages: int) -> Dict[str, Any]:
+def _collect_detail_pages(
+    tool: str, arguments: Dict[str, Any], max_pages: int,
+    *, page_plan: Optional[Callable[[List[Any], int, int], List[int]]] = None,
+) -> Dict[str, Any]:
     """Total-driven detail collection within an explicit paid-page budget (default 1 page).
 
     The first paid page serves both as report data and as total discovery; it is
@@ -231,7 +275,7 @@ def _collect_detail_pages(tool: str, arguments: Dict[str, Any], max_pages: int) 
     """
     return collect_detail_pages(
         _safe_call, tool, dict(arguments), get_rows=_first_list, get_total=_safe_total,
-        is_error=_is_api_error, max_pages=max_pages,
+        is_error=_is_api_error, max_pages=max_pages, page_plan=page_plan,
     )
 
 
@@ -724,7 +768,7 @@ def _trend_analysis(rows: List[Mapping[str, Any]], as_of_year: Optional[int] = N
             partial_period = _text(points[-1][0])
             points = complete
     if len(points) < 3:
-        return {"insufficient": "完整年度不足 3 期，未作趋势研判", "partial_period": partial_period}
+        return {"insufficient": "完整年度不足 3 期，未作年度比较", "partial_period": partial_period}
 
     last_n = points[-1][1]
     prev_n = points[-2][1]
@@ -843,7 +887,7 @@ def build_insights(subject: Mapping[str, Any], core: Mapping[str, Any], metrics:
         if ta and not ta.get("insufficient"):
             extra = f"；{ta['partial_period']} 年数据截至生成时点，未纳入趋势比较" if ta.get("partial_period") else ""
             insights.append({
-                "feature": "申请趋势研判",
+                "feature": "申请年度比较",
                 "evidence": f"峰值出现在“{ta['peak_period']}”（{ta['peak_value']:.0f} 件）；{ta['yoy'] or '近两个完整年度基本持平'}{extra}。",
                 "interpretation": "趋势仅描述申请数量变化，不能单独证明研发投入或业务周期变化；近年申请量还可能受公开滞后影响。",
             })
@@ -853,7 +897,7 @@ def build_insights(subject: Mapping[str, Any], core: Mapping[str, Any], metrics:
         if ta and not ta.get("insufficient") and ta.get("direction") != "基本持平":
             extra = f"；{ta['partial_period']} 年数据截至生成时点，未纳入趋势比较" if ta.get("partial_period") else ""
             insights.append({
-                "feature": "授权趋势研判",
+                "feature": "授权年度比较",
                 "evidence": f"授权峰值在“{ta['peak_period']}”（{ta['peak_value']:.0f} 件）；{ta['yoy'] or ta['direction']}{extra}。",
                 "interpretation": "该趋势仅描述各报告期授权数量，不能单独证明研发质量、技术壁垒或申请转化速度。",
             })
@@ -1046,7 +1090,8 @@ def _assemble_topic_landscape_report(
         app_date = _text(item.get("patentApplicationDate")) or "-"
         legal_st = _text(item.get("calPatentLegalStatus")) or "-"
         agency = _text(item.get("patentAgency")) or "-"
-        raw_ipcs = item.get("patentIPC") if isinstance(item.get("patentIPC"), list) else ([item.get("patentIPC")] if item.get("patentIPC") else [])
+        ipc = item.get("patentIPC")
+        raw_ipcs = ipc if isinstance(ipc, list) else ([ipc] if ipc else [])
         ipc_list = [_text(x) for x in raw_ipcs if _text(x)]
         ipc_display = "；".join(ipc_list[:3]) or "-"
         bucket = _bucket_validity(legal_st)
@@ -1169,9 +1214,9 @@ def _assemble_topic_landscape_report(
     }
 
     stats_kv = {
-        "技术赛道关键词": kw,
+        "技术领域关键词": kw,
         "检索匹配范围": search_scope,
-        "赛道公开专利总量": f"{tot_disp:,} 件",
+        "该领域公开专利总量": f"{tot_disp:,} 件",
         "纳入分析专利样本": f"{sample_n} 件",
         "有效在权专利（FTO重点）": f"{valid_n} 件（约 {valid_n / max(1, sample_n) * 100:.1f}%）",
         "发明型专利占比": f"约 {inv_n / max(1, sample_n) * 100:.1f}%（{inv_n} 件）",
@@ -1179,7 +1224,7 @@ def _assemble_topic_landscape_report(
     }
 
     metrics = [
-        {"label": "赛道公开专利总量", "value": f"{tot_disp:,} 件", "hint": f"按「{search_scope}」检索命中的公开专利总数"},
+        {"label": "该领域公开专利总量", "value": f"{tot_disp:,} 件", "hint": f"按「{search_scope}」检索命中的公开专利总数"},
         {"label": "纳入FTO分析样本", "value": f"{sample_n} 件", "hint": f"涉及 {len(app_map)} 家申请人、{len(ipc_counter)} 个 IPC 分支"},
         {"label": "有效在权专利", "value": f"{valid_n} 件（{valid_n / max(1, sample_n) * 100:.1f}%）", "hint": f"审查中 {pending_n} 件｜已失效/驳回 {inactive_n} 件"},
         {"label": "发明型专利占比", "value": f"{inv_n / max(1, sample_n) * 100:.1f}%", "hint": f"发明类（含 PCT 发明）共 {inv_n} 件"},
@@ -1198,16 +1243,16 @@ def _assemble_topic_landscape_report(
         "searchScope": search_scope,
         "total_matches": tot_disp,
         "resolved": True,
-        "resolve_reason": "技术赛道全景与 FTO 初筛模式",
+        "resolve_reason": "技术领域全景与 FTO 初筛模式",
     }
 
     sections = [
-        {"key": "patent_stats", "title": "技术赛道概况", "kind": "kv"},
+        {"key": "patent_stats", "title": "技术领域概况", "kind": "kv"},
         {"key": "applicant_leaderboard", "title": "头部申请人竞争榜单", "kind": "bar"},
         {"key": "apply_trend", "title": "样本年度专利申请趋势", "kind": "multi_line"},
-        {"key": "validity_stat", "title": "FTO 法律有效性分桶", "kind": "bar"},
+        {"key": "validity_stat", "title": "FTO 法律状态", "kind": "bar"},
         {"key": "type_stat", "title": "专利类型结构", "kind": "pie"},
-        {"key": "search_records", "title": "技术赛道专利FTO初筛明细", "kind": "table"},
+        {"key": "search_records", "title": "技术领域专利FTO初筛明细", "kind": "table"},
     ]
     core: Dict[str, Any] = {
         "sections": sections,
@@ -1227,13 +1272,13 @@ def _assemble_topic_landscape_report(
     quality_report = _content_quality_report(core)
     top1_txt = f"，首位申请人「{applicant_leaderboard[0]['applicant']}」（{applicant_leaderboard[0]['count']} 件）" if applicant_leaderboard else ""
     abstract = (
-        f"本报告围绕技术赛道「{query_label}」开展专利全景与 FTO 初筛分析，公开专利库共匹配 {tot_disp:,} 件，"
+        f"本报告围绕技术领域「{query_label}」开展专利分布与 FTO 初筛分析，公开专利库共匹配 {tot_disp:,} 件，"
         f"纳入深度分析样本 {sample_n} 件，涵盖 {len(app_map)} 家申请主体{top1_txt}。"
         f"样本中有效在权专利 {valid_n} 件（约 {valid_n / max(1, sample_n) * 100:.1f}%）、"
         f"审查中 {pending_n} 件、已失效/驳回 {inactive_n} 件，发明型专利占比约 {inv_n / max(1, sample_n) * 100:.1f}%。"
     )
     limit_txt = (
-        "技术赛道全景基于当前分页样本（最多 50 件/页）汇总申请人集中度、法律状态与 IPC 分支，不等同全球专利全量；"
+        "技术领域全景基于当前分页样本（最多 50 件/页）汇总申请人集中度、法律状态与 IPC 分支，不等同全球专利全量；"
         "FTO 初判仅基于公开法律状态，不替代逐件权利要求比对与正式法律意见书。"
     )
     if scope_fallback_note:
@@ -1241,7 +1286,7 @@ def _assemble_topic_landscape_report(
 
     report: Dict[str, Any] = {
         "report_type": REPORT_TYPE,
-        "title": f"{query_label} · 技术赛道专利全景与 FTO 初筛报告",
+        "title": f"{query_label} · 专利分布与 FTO 初筛报告",
         "banner": REPORT_BANNER,
         "subject": subject,
         "abstract": abstract,
@@ -1251,7 +1296,7 @@ def _assemble_topic_landscape_report(
         "caliber": {
             "match_target": query_label,
             "match_type": f"按技术主题关键词「{kw}」执行公开专利检索（匹配方式：{search_scope}" + (f"，类型：{patent_type}" if patent_type else "") + "）",
-            "data_scope": f"赛道公开专利检索（匹配总量 {tot_disp:,} 件，本次分析 {sample_n} 件）、头部申请人榜单、专利类型与法律有效性结构、年度申请趋势及 IPC 技术分支",
+            "data_scope": f"该领域公开专利检索（匹配总量 {tot_disp:,} 件，本次分析 {sample_n} 件）、头部申请人榜单、专利类型与法律有效性结构、年度申请趋势及 IPC 技术分支",
             "products": ["专利检索"],
             "limit": limit_txt,
         },
@@ -1269,6 +1314,7 @@ def _assemble_topic_landscape_report(
         },
     }
     report = attach_pagination(report, {"技术赛道专利检索": search_payload})
+    append_patent_search_disclosure(report, "技术领域专利检索", search_payload)
     report["core_analysis"]["patent_fto"] = build_patent_fto_model(report, dry_run=dry_run)
     report["core_analysis"]["patent_forensics"] = build_patent_forensics(report, dry_run=dry_run)
     return synthesize_patent_conclusions(report)
@@ -1288,7 +1334,7 @@ def build_topic_landscape_dry_run_payload(
         {"patentName": f"早期氧化物{kw}正极界面改性方案（样例）", "patentApplicationNum": "CN202110040004.4", "patentPubNum": "CN113400004A", "patentApplicantName": "示例材料科技有限公司", "patentType": patent_type or "发明申请", "patentApplicationDate": "2021-06-11", "calPatentLegalStatus": "发明专利申请公布后的驳回", "patentAgency": "示例华东代理所", "patentIPC": ["H01M4/36", "H01M10/0562"]},
     ]
     raw_search = {"total": 1280, "resultList": sample_items}
-    cleaned, aud = clean_patent_payload(raw_search, dataset="技术赛道专利检索(样例)", key_fields=("patentApplicationNum", "patentName"), date_fields=("patentApplicationDate",))
+    cleaned, aud = clean_patent_payload(raw_search, dataset="技术领域专利检索(样例)", key_fields=("patentApplicationNum", "patentName"), date_fields=("patentApplicationDate",))
     return _assemble_topic_landscape_report(
         topic=kw,
         patent_type=patent_type,
@@ -1306,7 +1352,8 @@ def build_topic_landscape_payload(
     patent_type: Optional[str] = None,
     search_scope: str = "专利名称",
     page_size: int = 50,
-    max_pages: int = 1,
+    max_pages: int = 6,
+    search_type_pages: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Technology Topic & FTO Track Landscape Mode (single-MCP closed loop on patent-mcp-server)."""
     if isinstance(max_pages, bool) or not isinstance(max_pages, int) or max_pages < 1:
@@ -1324,18 +1371,30 @@ def build_topic_landscape_payload(
     if patent_type:
         search_args["patentType"] = patent_type
 
-    search_raw = _collect_detail_pages(T_SEARCH, search_args, max_pages)
+    if search_type_pages is not None and (type(search_type_pages) is not int or search_type_pages < 5 or patent_type):
+        raise ValueError("按类型分层需要至少 5 页，且不可指定单一专利类型")
+
+    def collect(args: Dict[str, Any], budget: int) -> Dict[str, Any]:
+        if search_type_pages is not None and budget >= 5:
+            return _collect_peer_search_pages(_safe_call, args, budget, explicit_strata=True)
+        return _collect_detail_pages(T_SEARCH, args, budget, page_plan=large_page_plan)
+
+    budget = search_type_pages if search_type_pages is not None else max_pages
+    search_raw = collect(search_args, budget)
     fallback_note = ""
-    if scope_used == "专利名称" and not _first_list(search_raw):
+    if (scope_used == "专利名称" and not _first_list(search_raw)
+            and search_raw["_pagination"]["failed_page"] is None):
         fb_args = {k: v for k, v in search_args.items() if k != "keywordType"}
-        fb_raw = _collect_detail_pages(T_SEARCH, fb_args, max_pages)
-        if _first_list(fb_raw):
-            search_raw = fb_raw
-            scope_used = "全部"
-            fallback_note = "按专利名称精确检索无命中，已自动切换全字段匹配补采"
+        fallback_budget = budget - search_raw["_pagination"]["pages_fetched"] if search_type_pages is not None else budget
+        if fallback_budget > 0:
+            fb_raw = collect(fb_args, fallback_budget)
+            if _first_list(fb_raw) or fb_raw["_pagination"]["failed_page"] is not None:
+                search_raw = fb_raw
+                scope_used = "全部"
+                fallback_note = "按专利名称精确检索无命中，已自动切换全字段匹配补采"
 
     search_clean, s_aud = clean_patent_payload(
-        search_raw, dataset="技术赛道专利检索",
+        search_raw, dataset="技术领域专利检索",
         key_fields=("patentApplicationNum", "patentPubNum", "patentName"),
         date_fields=("patentApplicationDate", "patentPubDate"),
     )
@@ -1356,14 +1415,26 @@ def build_payload(
     keyword_type: str,
     patent_type: Optional[str],
     page_size: int,
-    max_pages: Optional[int] = 1,
+    max_pages: Optional[int] = 6,
     *,
     include_extended: bool = False,
     deep_probe: bool = False,
     probe_top: int = 10,
+    transfer_recheck_pages: int = 0,
+    transfer_recheck_page_sizes: Sequence[int] = (),
+    transfer_counterparty_pages: int = 0,
+    search_type_pages: Optional[int] = None,
+    fee_max_pages: Optional[int] = None,
 ) -> Dict[str, Any]:
     if isinstance(max_pages, bool) or not isinstance(max_pages, int) or max_pages < 1:
         raise ValueError("max_pages 必须为正整数")
+    validate_transfer_recheck_page_sizes(transfer_recheck_page_sizes, min(max(page_size, 1), 50),
+                                         transfer_recheck_pages)
+    validate_transfer_counterparty_pages(transfer_counterparty_pages, keyword_type)
+    if search_type_pages is not None and (type(search_type_pages) is not int or search_type_pages < 5 or patent_type):
+        raise ValueError("按类型分层需要至少 5 页，且不可指定单一专利类型")
+    if fee_max_pages is not None and (type(fee_max_pages) is not int or fee_max_pages < 1 or not include_extended):
+        raise ValueError("缴费查询页位上限须为正整数，并启用缴费明细")
     resolved = resolve_enterprise_name(raw)
     if (resolved.get("fuzzy_total") or 0) > 1:
         subject = build_subject(raw, resolved, keyword_type)
@@ -1376,10 +1447,14 @@ def build_payload(
     if patent_type:
         search_args["patentType"] = patent_type
     stats = _safe_call(T_STATS, mk_args)
-    search = _collect_detail_pages(T_SEARCH, search_args, max_pages)
+    if search_type_pages is None:
+        search = _collect_detail_pages(T_SEARCH, search_args, max_pages)
+    else:
+        search = _collect_peer_search_pages(_safe_call, search_args, search_type_pages, explicit_strata=True)
     search_total = _safe_total(search) if isinstance(search, dict) else None
 
     pledge_raw = fee_raw = transfer_raw = rejection_raw = None
+    transfer_audit = None
     ext_products: List[Dict[str, str]] = []
     if include_extended:
         avail = _available_tool_names()
@@ -1387,23 +1462,33 @@ def build_payload(
             pledge_raw = _safe_call(T_PLEDGE, mk_args)
             ext_products.append({"name": "专利质押", "product_id": "66d5b7e0537c3f61d646c37d"})
         if T_FEE in avail:
-            fee_raw = _collect_detail_pages(T_FEE, {**mk_args, "pageIndex": 1, "pageSize": min(max(page_size, 1), 50)}, max_pages)
+            fee_raw = collect_fee_pages(_safe_call, mk_args, page_size=min(max(page_size, 1), 50),
+                                        max_pages=fee_max_pages if fee_max_pages is not None else max_pages)
             ext_products.append({"name": "专利缴费", "product_id": "66d5b7df537c3f61d646c21c"})
         if T_TRANSFER in avail:
-            transfer_raw = _collect_detail_pages(T_TRANSFER, {**mk_args, "pageIndex": 1, "pageSize": min(max(page_size, 1), 50)}, max_pages)
+            transfer_raw, transfer_audit = collect_transfer_pages(
+                _safe_call, mk_args, page_size=min(max(page_size, 1), 50), max_pages=max_pages,
+                recheck_pages=transfer_recheck_pages, dataset="专利转让明细", is_error=_is_api_error,
+                recheck_page_sizes=transfer_recheck_page_sizes, counterparty_pages=transfer_counterparty_pages,
+            )
             ext_products.append({"name": "专利转让", "product_id": "66d5b7df537c3f61d646c25b"})
         if T_REJECTION in avail:
             rejection_raw = _safe_call(T_REJECTION, mk_args)
             ext_products.append({"name": "专利驳回", "product_id": "66d5b7df537c3f61d646c26f"})
 
-    search, s_aud = clean_patent_payload(search, dataset="专利检索明细", key_fields=("applicationNo", "publicNo", "patentName"), date_fields=("applicationTime", "publicTime"))
+    search, s_aud = clean_patent_payload(search, dataset="专利检索明细", key_fields=("patentApplicationNum", "patentPubNum", "patentName"), date_fields=("patentApplicationDate", "patentPubDate"))
     hygiene_audits = [s_aud]
     if pledge_raw is not None:
-        pledge_raw, pl_aud = clean_patent_payload(pledge_raw, dataset="专利质押", key_fields=("patentNo", "applicationNo", "pledgeDate"), date_fields=("pledgeDate", "registerDate"))
+        pledge_raw, pl_aud = clean_patent_payload(pledge_raw, dataset="专利质押", key_fields=("_id", "patentApplicationNum", "pledgeRegDate"), date_fields=("pledgeRegDate", "patentApplicationDate"))
         hygiene_audits.append(pl_aud)
-    if transfer_raw is not None:
-        transfer_raw, tr_aud = clean_patent_payload(transfer_raw, dataset="专利转让", key_fields=("applicationNo", "publicNo", "changeDate"), date_fields=("changeDate", "transferDate"))
-        hygiene_audits.append(tr_aud)
+    if fee_raw is not None:
+        fee_raw, fe_aud = clean_patent_payload(fee_raw, dataset="专利年费", key_fields=("_id", "patentApplicationNum", "patentPaidDate"), date_fields=("patentPaidDate", "patentApplicationDate"))
+        hygiene_audits.append(fe_aud)
+    if transfer_audit is not None:
+        hygiene_audits.append(transfer_audit)
+    if rejection_raw is not None:
+        rejection_raw, rj_aud = clean_patent_payload(rejection_raw, dataset="专利驳回", key_fields=("_id", "patentApplicationNum", "patentRejectedDate"), date_fields=("patentRejectedDate", "patentApplicationDate"))
+        hygiene_audits.append(rj_aud)
     data_hygiene = summarize_hygiene(hygiene_audits)
 
     subject = build_subject(raw, resolved, keyword_type)
@@ -1437,6 +1522,19 @@ def build_payload(
     )
     forensics["deep_probe_enabled"] = bool(deep_probe)
     report.setdefault("core_analysis", {})["patent_forensics"] = forensics
+    rej_tot = _int(rejection_raw.get("rejectionPatentCount") if isinstance(rejection_raw, Mapping) else None) or len(core.get("rejection_records") or [])
+    term_cnt = sum(
+        (_int(st.get("数量")) or 0)
+        for st in (core.get("status_stat") or [])
+        if any(k in _text(st.get("名称/类型/状态/年份")) for k in ("终止", "失效", "放弃", "驳回", "撤回"))
+    )
+    report["risk_dual_track"] = build_patent_risk_dual_track(
+        pledge_records=core.get("pledge_records") or [],
+        fee_records=core.get("fee_records") or [],
+        rejection_records=core.get("rejection_records") or [],
+        rejection_total=rej_tot,
+        terminated_stat_count=term_cnt,
+    )
     report.setdefault("data_source", {})["enabled_modules"] = {"deep_probe_enabled": bool(deep_probe)}
     report["data_source"]["data_hygiene"] = data_hygiene
     if ext_products:
@@ -1446,7 +1544,11 @@ def build_payload(
         paginated_map["专利缴费明细"] = fee_raw
     if transfer_raw is not None:
         paginated_map["专利转让明细"] = transfer_raw
-    return attach_pagination(report, paginated_map)
+    report = attach_pagination(report, paginated_map)
+    append_patent_search_disclosure(report, "专利检索明细", search)
+    if transfer_raw is not None:
+        append_transfer_disclosure(report, "专利转让明细", transfer_raw)
+    return report
 
 
 # --------------------------------------------------------------------------- #
@@ -1455,13 +1557,25 @@ def build_payload(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Compose a patent big-data report via the patent MCP.")
-    parser.add_argument("--enterprise", default=None, help="企业全称或关键词（企业模式；提供 --topic 时可省略）")
+    parser.add_argument("--enterprise", default=None, help="企业全称或关键词（企业模式或 ip_audit 模式）")
     parser.add_argument("--topic", default=None, help="技术主题/赛道关键词（如 固态电池 / 钙钛矿光伏），提供后进入技术赛道全景与 FTO 初筛模式")
+    parser.add_argument("--mode", default=None, choices=["enterprise", "topic", "ip_audit", "compare"], help="专项分析模式：enterprise（默认）/ topic / ip_audit（年费预警与资产运营审计）/ compare（多企横向对标）")
+    parser.add_argument("--compare", default=None, help="多企专利横向对标名单（逗号分隔 2–6 家企业全称，如 \"宁德时代新能源科技股份有限公司,比亚迪股份有限公司,惠州亿纬锂能股份有限公司\"）")
     parser.add_argument("--search-scope", default="专利名称", choices=["专利名称", "全部"], help="技术赛道检索匹配范围：专利名称（默认）/ 全部")
     parser.add_argument("--keyword-type", default="name", help="主体类型：name/nameId/regNumber/socialCreditCode")
     parser.add_argument("--patent-type", default=None, help="可选专利类型过滤（发明申请 / 实用新型 / 发明授权 / 外观设计）")
-    parser.add_argument("--page-size", type=int, default=50, help="专利检索明细分页大小（默认 50，最多 50）")
-    parser.add_argument("--max-pages", type=int, default=1, help="专利检索明细最多查询页数（正整数，默认 1 页）")
+    parser.add_argument("--page-size", type=int, default=50, help="明细分页大小（默认 50，最多 50）")
+    parser.add_argument("--max-pages", type=int, help="明细分页最多查询页数（正整数，其他模式默认 6 页）")
+    parser.add_argument("--transfer-max-pages", type=int, help="多企对标每家专利转让的查询页数上限（默认 2 页）")
+    parser.add_argument(
+        "--transfer-recheck-pages", type=int, default=0,
+        help=f"每家企业的同日转让记录复核额外页数（0 至 {MAX_TRANSFER_RECHECK_PAGES}，默认关闭）",
+    )
+    parser.add_argument("--transfer-counterparty-pages", type=int, default=0,
+                        help="每家企业向一组已知交易对手补查转让记录的页数上限，默认关闭")
+    parser.add_argument("--transfer-recheck-page-sizes", help="可选的同日转让复核页长，按逗号分隔，例如 37,48,31")
+    parser.add_argument("--search-type-pages", type=int, help="检索按四种专利类型分层时的明细页数上限（至少 5；对标时为每家企业上限）")
+    parser.add_argument("--fee-max-pages", type=int, help="缴费明细可请求的最大页位（企业分析默认随 --max-pages；审计默认 40）")
     parser.add_argument("--dry-run", action="store_true", help="不调用真实服务，使用样例数据组装报告骨架")
     parser.add_argument("--output", help="输出 JSON 路径；省略则打印到 stdout")
     parser.add_argument("--report-output", help="同时输出 HTML 报告（.html）与 Markdown 报告（.md）")
@@ -1472,14 +1586,86 @@ def main() -> None:
     parser.add_argument("--no-deliverables", action="store_true", help="跳过生成专利FTO Excel、图谱HTML与FTO简报MD")
     args = parser.parse_args()
 
-    if args.max_pages < 1:
+    requested_max_pages = args.max_pages
+    if requested_max_pages is not None and requested_max_pages < 1:
         parser.error("--max-pages 必须为正整数")
+    args.max_pages = 6 if requested_max_pages is None else requested_max_pages
 
-    topic_mode = bool(args.topic) and not args.enterprise
-    if not topic_mode and not args.enterprise:
-        parser.error("请提供 --enterprise（企业专利分析）或 --topic（技术赛道全景与 FTO 初筛模式）")
+    is_compare = bool(args.compare) or args.mode == "compare"
+    if args.transfer_max_pages is not None:
+        if args.transfer_max_pages < 1:
+            parser.error("--transfer-max-pages 必须为正整数")
+        if not is_compare:
+            parser.error("--transfer-max-pages 仅用于多企对标模式")
+    is_ip_audit = args.mode == "ip_audit"
+    topic_mode = (args.mode == "topic") or (bool(args.topic) and not args.enterprise and not is_compare and not is_ip_audit)
+    if args.search_type_pages is not None and (args.search_type_pages < 5 or args.patent_type or is_ip_audit):
+        parser.error("--search-type-pages 需要至少 5 页，且专利检索需覆盖多种类型")
+    if args.fee_max_pages is not None and (
+        args.fee_max_pages < 1 or topic_mode or is_compare or (args.basic_only and not is_ip_audit)
+    ):
+        parser.error("--fee-max-pages 需要正整数，且仅用于启用缴费明细的企业分析或审计")
+    if not 0 <= args.transfer_recheck_pages <= MAX_TRANSFER_RECHECK_PAGES:
+        parser.error(f"--transfer-recheck-pages 必须为 0 至 {MAX_TRANSFER_RECHECK_PAGES} 的整数")
+    try:
+        validate_transfer_counterparty_pages(args.transfer_counterparty_pages, args.keyword_type)
+    except ValueError as error:
+        parser.error(str(error))
+    if (args.transfer_recheck_pages or args.transfer_counterparty_pages) and (topic_mode or (args.basic_only and not is_compare and not is_ip_audit)):
+        parser.error("--transfer-recheck-pages 需要启用企业专利转让明细")
+    recheck_sizes: Sequence[int] = ()
+    if args.transfer_recheck_page_sizes is not None:
+        try:
+            recheck_sizes = tuple(int(size) for size in args.transfer_recheck_page_sizes.split(","))
+            validate_transfer_recheck_page_sizes(recheck_sizes, min(max(args.page_size, 1), 50),
+                                                 args.transfer_recheck_pages)
+        except ValueError:
+            parser.error("--transfer-recheck-page-sizes 需要不同于原页长的 1 至 50 内的互异整数，并设置复核页数")
 
-    if topic_mode:
+    if is_compare:
+        comp_list = parse_compare_enterprises(args.compare or args.enterprise or "")
+        if not args.dry_run and len(comp_list) < 2:
+            parser.error("--compare 模式至少需要 2 家企业（逗号分隔）")
+        if args.dry_run:
+            payload = build_peer_compare_dry_run_payload(comp_list)
+        else:
+            payload = build_peer_compare_payload(
+                comp_list,
+                keyword_type=args.keyword_type,
+                page_size=args.page_size,
+                max_pages=requested_max_pages,
+                search_type_pages=args.search_type_pages,
+                transfer_max_pages=args.transfer_max_pages,
+                transfer_recheck_pages=args.transfer_recheck_pages,
+                transfer_recheck_page_sizes=recheck_sizes,
+                transfer_counterparty_pages=args.transfer_counterparty_pages,
+                resolve_fn=resolve_enterprise_name,
+                call_fn=_safe_call,
+            )
+    elif is_ip_audit:
+        if not args.enterprise and not args.dry_run:
+            parser.error("--mode ip_audit 模式必须提供 --enterprise")
+        ent_name = args.enterprise or "示例新能源科技股份有限公司"
+        if args.dry_run:
+            payload = build_ip_audit_dry_run_payload(ent_name)
+        else:
+            payload = build_ip_audit_payload(
+                ent_name,
+                keyword_type=args.keyword_type,
+                page_size=args.page_size,
+                max_pages=args.max_pages,
+                fee_max_pages=args.fee_max_pages if args.fee_max_pages is not None else 40,
+                transfer_recheck_pages=args.transfer_recheck_pages,
+                transfer_recheck_page_sizes=recheck_sizes,
+                transfer_counterparty_pages=args.transfer_counterparty_pages,
+                deep_probe=not args.no_deep_probe,
+                probe_top=max(0, args.probe_top),
+                resolve_fn=resolve_enterprise_name,
+                call_fn=_safe_call,
+            )
+    elif topic_mode:
+        if not args.topic:
+            parser.error("技术领域模式必须提供 --topic")
         if args.dry_run:
             payload = build_topic_landscape_dry_run_payload(
                 args.topic, patent_type=args.patent_type, search_scope=args.search_scope,
@@ -1491,28 +1677,38 @@ def main() -> None:
                 search_scope=args.search_scope,
                 page_size=args.page_size,
                 max_pages=args.max_pages,
+                search_type_pages=args.search_type_pages,
             )
-    elif args.dry_run:
-        payload = build_dry_run_payload(args.enterprise, args.keyword_type)
-        deep_on = not args.no_deep_probe
-        payload.setdefault("data_source", {})["enabled_modules"] = {"deep_probe_enabled": deep_on}
-        if isinstance(payload.get("core_analysis", {}).get("patent_forensics"), dict):
-            payload["core_analysis"]["patent_forensics"]["deep_probe_enabled"] = deep_on
-            if not deep_on:
-                payload["core_analysis"]["patent_forensics"]["counterparty_matrix"] = []
     else:
-        payload = build_payload(
-            args.enterprise,
-            args.keyword_type,
-            args.patent_type,
-            args.page_size,
-            args.max_pages,
-            include_extended=not args.basic_only,
-            deep_probe=not args.no_deep_probe,
-            probe_top=max(0, args.probe_top),
-        )
+        if not args.enterprise:
+            parser.error("请提供 --enterprise（企业分析/ip_audit）、--topic（技术领域）或 --compare（多企对标）")
+        if args.dry_run:
+            payload = build_dry_run_payload(args.enterprise, args.keyword_type)
+            deep_on = not args.no_deep_probe
+            payload.setdefault("data_source", {})["enabled_modules"] = {"deep_probe_enabled": deep_on}
+            if isinstance(payload.get("core_analysis", {}).get("patent_forensics"), dict):
+                payload["core_analysis"]["patent_forensics"]["deep_probe_enabled"] = deep_on
+                if not deep_on:
+                    payload["core_analysis"]["patent_forensics"]["counterparty_matrix"] = []
+        else:
+            payload = build_payload(
+                args.enterprise,
+                args.keyword_type,
+                args.patent_type,
+                args.page_size,
+                args.max_pages,
+                include_extended=not args.basic_only,
+                transfer_recheck_pages=args.transfer_recheck_pages,
+                transfer_recheck_page_sizes=recheck_sizes,
+                transfer_counterparty_pages=args.transfer_counterparty_pages,
+                search_type_pages=args.search_type_pages,
+                fee_max_pages=args.fee_max_pages,
+                deep_probe=not args.no_deep_probe,
+                probe_top=max(0, args.probe_top),
+            )
 
-    payload = synthesize_patent_conclusions(payload)
+    if not is_compare and not is_ip_audit:
+        payload = synthesize_patent_conclusions(payload)
     payload = prepare_draft(payload)
 
     if not args.no_deliverables:

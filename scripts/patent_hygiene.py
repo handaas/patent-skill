@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
-from typing import Any, Dict, List, Mapping, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Sequence, Tuple
 
 _SENTINELS = {"", "-", "—", "--", "null", "none", "n/a", "暂无", "无", "未知"}
 
@@ -23,6 +23,7 @@ def clean_patent_payload(
     dataset: str,
     key_fields: Sequence[str],
     date_fields: Sequence[str] = (),
+    record_key: Callable[[Mapping[str, Any]], Tuple[str, ...]] | None = None,
 ) -> Tuple[Any, Dict[str, Any]]:
     if not isinstance(payload, Mapping) and not isinstance(payload, list):
         return payload, {"dataset": dataset, "raw_count": 0, "dedup_removed": 0, "clean_count": 0, "anomaly_count": 0, "anomalies": []}
@@ -32,7 +33,7 @@ def clean_patent_payload(
         rows = payload
     else:
         rows = []
-        for k in ("resultList", "list", "items", "records", "data"):
+        for k in ("resultList", "pledgePatentList", "rejectionPatentList", "list", "items", "records", "data"):
             if isinstance(payload.get(k), list):
                 list_key = k
                 rows = payload[k]
@@ -61,7 +62,7 @@ def clean_patent_payload(
                     row[df] = f"{y:04d}-{mo:02d}-{da:02d}"
                     if not (1950 <= y <= now_year + 5):
                         anomalies.append({"dataset": dataset, "item": str(row.get(key_fields[0]) or "-")[:32], "issue": f"专利日期越界({dv})"})
-        sig = tuple(norm_key(row.get(k)) for k in key_fields)
+        sig = record_key(row) if record_key is not None else tuple(norm_key(row.get(k)) for k in key_fields)
         if any(sig):
             if sig in seen:
                 dedup_removed += 1

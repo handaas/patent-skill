@@ -45,13 +45,13 @@ def _render_topic_landscape_html(payload: Mapping[str, Any], model: Mapping[str,
             _chart_block(
                 "头部申请人专利排行 TOP10（样本件数）",
                 "bar",
-                {"type": "bar", "orient": "h", "names": [str(a["applicant"])[:18] for a in top_a], "values": [int(a["count"]) for a in top_a]},
+                {"type": "bar", "orient": "h", "names": [str(a["applicant"]) for a in top_a], "values": [int(a["count"]) for a in top_a]},
             )
         )
     if type_stat:
         charts.append(
             _chart_block(
-                "赛道专利类型构成（样本件数）",
+                "该领域专利类型构成（样本件数）",
                 "pie",
                 {"type": "pie", "donut": True, "data": [{"name": str(r.get("名称/类型/状态/年份")), "value": int(r.get("数量") or 0)} for r in type_stat]},
             )
@@ -59,7 +59,7 @@ def _render_topic_landscape_html(payload: Mapping[str, Any], model: Mapping[str,
     if val_stat:
         charts.append(
             _chart_block(
-                "FTO 法律有效性分桶（有效阻断 / 审查中 / 已失效）",
+                "样本专利法律状态分布",
                 "bar",
                 {"type": "bar", "orient": "v", "names": [str(r.get("有效性")) for r in val_stat], "values": [float(r.get("数量") or 0) for r in val_stat]},
             )
@@ -71,7 +71,7 @@ def _render_topic_landscape_html(payload: Mapping[str, Any], model: Mapping[str,
         ]
         charts.append(
             _chart_block(
-                "赛道样本年度专利申请走势",
+                "该领域样本年度专利申请走势",
                 "line",
                 {
                     "type": "line",
@@ -93,7 +93,7 @@ def _render_topic_landscape_html(payload: Mapping[str, Any], model: Mapping[str,
     if not charts:
         charts.append(
             _chart_block(
-                "技术赛道专利检索状态",
+                "技术领域专利检索状态",
                 "gauge",
                 {"type": "gauge", "value": 0, "max": 100, "level": "当前检索条件暂无命中专利"},
             )
@@ -115,7 +115,7 @@ def _render_topic_landscape_html(payload: Mapping[str, Any], model: Mapping[str,
             for f in topic_findings
         )
         findings_html = (
-            '<section class="card"><div class="panel-title">技术赛道竞争态势与 FTO 初筛研判</div>'
+            '<section class="card"><div class="panel-title">技术领域竞争态势与 FTO 初筛结果</div>'
             f'<table><thead><tr><th>分析维度</th><th>量化结论</th><th>关注级别</th><th>事实依据</th><th>FTO 与研发建议</th></tr></thead><tbody>{tf_tr}</tbody></table></section>'
         )
 
@@ -127,17 +127,25 @@ def _render_topic_landscape_html(payload: Mapping[str, Any], model: Mapping[str,
 
     types_opt = sorted({str(r.get("专利类型") or "") for r in records if r.get("专利类型") and r.get("专利类型") != "-"})
     fto_opt = sorted({str(r.get("FTO风险初判") or "") for r in records if r.get("FTO风险初判") and r.get("FTO风险初判") != "-"})
-    init_rows = "".join(
-        f'<tr><td><strong>{_esc(r.get("专利名称"))}</strong></td>'
-        f'<td><code>{_esc(r.get("申请号"))}</code></td>'
-        f'<td>{_esc(r.get("申请人"))}</td>'
-        f'<td><span class="badge">{_esc(r.get("专利类型"))}</span></td>'
-        f'<td><code>{_esc(r.get("IPC分类号"))}</code></td>'
-        f'<td>{_esc(r.get("申请日期"))}</td>'
-        f'<td>{_esc(r.get("法律状态"))}</td>'
-        f'<td><span class="badge">{_esc(r.get("FTO风险初判"))}</span></td></tr>'
-        for r in records
-    ) or '<tr><td colspan="8" style="color:#64748b;">当前未返回逐件专利检索明细。</td></tr>'
+    init_rows_list: List[str] = []
+    for idx_r, r in enumerate(records):
+        extra_cls = ' class="row-extra"' if idx_r >= 25 else ''
+        init_rows_list.append(
+            f'<tr{extra_cls}><td><strong>{_esc(r.get("专利名称"))}</strong></td>'
+            f'<td><code>{_esc(r.get("申请号"))}</code></td>'
+            f'<td>{_esc(r.get("申请人"))}</td>'
+            f'<td><span class="badge">{_esc(r.get("专利类型"))}</span></td>'
+            f'<td><code>{_esc(r.get("IPC分类号"))}</code></td>'
+            f'<td>{_esc(r.get("申请日期"))}</td>'
+            f'<td>{_esc(r.get("法律状态"))}</td>'
+            f'<td><span class="badge">{_esc(r.get("FTO风险初判"))}</span></td></tr>'
+        )
+    init_rows = "".join(init_rows_list) or '<tr><td colspan="8" style="color:#64748b;">当前未返回逐件专利检索明细。</td></tr>'
+    fold_btn_html = (
+        f'<div class="fold-bar"><span id="patShownTip" class="fold-tip">默认展示前 25 条，共 {len(records)} 条</span>'
+        f'<button class="btn-mini" id="btnFoldPat" data-open="0" data-total="{len(records)}" data-limit="25" type="button">展开全部 {len(records)} 条</button></div>'
+        if len(records) > 25 else ""
+    )
 
     pat_json = json.dumps({"subject": model.get("subject_name"), "records": records}, ensure_ascii=False).replace("</", "<\\/")
 
@@ -146,7 +154,7 @@ def _render_topic_landscape_html(payload: Mapping[str, Any], model: Mapping[str,
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{_esc(model.get('subject_name'))} · 技术赛道专利全景与 FTO 初筛看板</title>
+<title>{_esc(model.get('subject_name'))} · 专利分布与 FTO 初筛看板</title>
 <style>
 :root{{--bg:#f4f7fb;--card:#fff;--ink:#0f172a;--muted:#475569;--navy:#0b3768;--accent:#0284c7;--border:#dbe3ef;--amber-bg:#fef3c7;--amber-fg:#92400e;--badge:#e8f1fa;--badge-fg:#0b3768;}}
 body.theme-dark{{--bg:#0b1220;--card:#111a2e;--ink:#e2e8f0;--muted:#94a3b8;--navy:#1e3a5f;--accent:#38bdf8;--border:#24324d;--amber-bg:#3b2d12;--amber-fg:#fcd34d;--badge:#1b2c48;--badge-fg:#93c5fd;}}
@@ -172,28 +180,33 @@ select,input{{padding:6px 9px;border:1px solid var(--border);border-radius:6px;b
 table{{width:100%;border-collapse:collapse;font-size:12px;}} th{{background:var(--navy);color:#fff;text-align:left;padding:8px 10px;}}
 td{{padding:8px 10px;border-bottom:1px solid var(--border);vertical-align:top;}}
 .badge{{display:inline-block;padding:2px 8px;border-radius:999px;background:var(--badge);color:var(--badge-fg);font-size:11px;font-weight:600;}}
-@media print{{.actions,.filter-bar{{display:none !important;}}}}
+.row-extra{{display:none;}}
+.fold-bar{{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;padding-top:8px;border-top:1px dashed var(--border);}}
+.fold-tip{{font-size:11.5px;color:var(--muted);}}
+.btn-mini{{border:1px solid var(--border);background:var(--bg);color:var(--ink);padding:5px 12px;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600;}}
+.btn-mini:hover{{background:var(--navy);color:#fff;border-color:var(--navy);}}
+@media print{{.actions,.filter-bar,.fold-bar{{display:none !important;}} .row-extra{{display:table-row !important;}}}}
 </style>
 </head>
 <body>
 <header class="topbar">
   <div>
-    <h1>「{_esc(model.get('subject_name'))}」· 技术赛道专利全景与 FTO 初筛看板</h1>
+    <h1>「{_esc(model.get('subject_name'))}」· 专利分布与 FTO 初筛看板</h1>
     <div class="sub">纳入分析样本：{len(records)} 件 ｜ 覆盖申请人：{len(applicants)} 家 ｜ 核心 IPC 分支：{len(ipc_dist)} 项 ｜ 离线自包含</div>
   </div>
   <div class="actions">
-    <button class="btn" id="btnTheme" type="button">深浅切换</button>
-    <button class="btn" id="btnCsv" type="button">导出 FTO 专利 CSV</button>
-    <button class="btn" onclick="window.print()" type="button">打印 / 存PDF</button>
+    <button class="btn" id="btnTheme" type="button">切换显示主题</button>
+    <button class="btn" id="btnCsv" type="button">导出专利初筛 CSV</button>
+    <button class="btn" onclick="window.print()" type="button">打印视图</button>
   </div>
 </header>
 <main class="wrap">
-  <div class="notice"><strong>FTO 与统计口径声明：</strong>{_esc(model.get('fto_disclaimer'))}</div>
+  <div class="notice"><strong>专利实施自由（FTO）初筛范围：</strong>{_esc(model.get('fto_disclaimer'))}</div>
   <div class="kpi-grid">{kpi_html}</div>
   {charts_html}
   {findings_html}
   <section class="card">
-    <div class="panel-title">技术赛道头部申请人竞争榜单（按样本专利件数降序）</div>
+    <div class="panel-title">样本主要申请人（按专利件数排序）</div>
     <div style="overflow-x:auto;">
       <table>
         <thead><tr><th>排名</th><th>申请人名称</th><th>样本专利数</th><th>样本占比</th><th>有效在权</th><th>审查中</th><th>发明型件数</th><th>最新申请年</th></tr></thead>
@@ -202,7 +215,7 @@ td{{padding:8px 10px;border-bottom:1px solid var(--border);vertical-align:top;}}
     </div>
   </section>
   <section class="card">
-    <div class="panel-title">赛道专利 FTO 人工初筛台账（<span id="patCnt">{len(records)}</span> 件）</div>
+    <div class="panel-title">该领域专利实施自由（FTO）初筛清单（<span id="patCnt">{len(records)}</span> 件）</div>
     <div class="filter-bar">
       <div class="fgroup"><label>专利类型</label><select id="fTyp"><option value="">全部类型</option>{"".join(f"<option value='{_esc(t)}'>{_esc(t)}</option>" for t in types_opt)}</select></div>
       <div class="fgroup"><label>FTO 初判</label><select id="fSt"><option value="">全部初判</option>{"".join(f"<option value='{_esc(s)}'>{_esc(s)}</option>" for s in fto_opt)}</select></div>
@@ -214,15 +227,20 @@ td{{padding:8px 10px;border-bottom:1px solid var(--border);vertical-align:top;}}
         <tbody id="patBody">{init_rows}</tbody>
       </table>
     </div>
+    {fold_btn_html}
   </section>
 </main>
 <script>
 const PAT_DATA = {pat_json};
 (function(){{
   const fTyp=document.getElementById('fTyp'), fSt=document.getElementById('fSt'), fKw=document.getElementById('fKw'), tbody=document.getElementById('patBody');
+  const foldBtn=document.getElementById('btnFoldPat'), foldTip=document.getElementById('patShownTip');
+  const FOLD_LIMIT=25;
+  let isExpanded=false;
   function esc(s){{return String(s??'').replace(/[&<>"]/g,c=>({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}}[c]));}}
   function render(){{
     const typ=fTyp.value, st=fSt.value, kw=fKw.value.trim().toLowerCase();
+    const filtering=!!(typ||st||kw);
     const rows=PAT_DATA.records.filter(r=>{{
       if(typ && r['专利类型']!==typ) return false;
       if(st && r['FTO风险初判']!==st) return false;
@@ -230,7 +248,25 @@ const PAT_DATA = {pat_json};
       return true;
     }});
     document.getElementById('patCnt').textContent=rows.length;
-    tbody.innerHTML=rows.length ? rows.map(r=>'<tr><td><strong>'+esc(r['专利名称'])+'</strong></td><td><code>'+esc(r['申请号'])+'</code></td><td>'+esc(r['申请人'])+'</td><td><span class="badge">'+esc(r['专利类型'])+'</span></td><td><code>'+esc(r['IPC分类号'])+'</code></td><td>'+esc(r['申请日期'])+'</td><td>'+esc(r['法律状态'])+'</td><td><span class="badge">'+esc(r['FTO风险初判'])+'</span></td></tr>').join('') : '<tr><td colspan="8" style="color:#64748b;">当前筛选条件下无专利记录。</td></tr>';
+    const showAll=filtering||isExpanded;
+    tbody.innerHTML=rows.length ? rows.map((r,idx)=>{{
+      const extra=(!showAll && idx>=FOLD_LIMIT) ? ' class="row-extra"' : '';
+      return '<tr'+extra+'><td><strong>'+esc(r['专利名称'])+'</strong></td><td><code>'+esc(r['申请号'])+'</code></td><td>'+esc(r['申请人'])+'</td><td><span class="badge">'+esc(r['专利类型'])+'</span></td><td><code>'+esc(r['IPC分类号'])+'</code></td><td>'+esc(r['申请日期'])+'</td><td>'+esc(r['法律状态'])+'</td><td><span class="badge">'+esc(r['FTO风险初判'])+'</span></td></tr>';
+    }}).join('') : '<tr><td colspan="8" style="color:#64748b;">当前筛选条件下无专利记录。</td></tr>';
+    if(foldBtn){{
+      if(filtering || rows.length<=FOLD_LIMIT){{
+        foldBtn.style.display='none';
+        if(foldTip) foldTip.textContent='当前命中 '+rows.length+' 条';
+      }}else{{
+        foldBtn.style.display='inline-block';
+        foldBtn.setAttribute('data-open', isExpanded ? '1' : '0');
+        foldBtn.textContent=isExpanded ? ('收起至前 '+FOLD_LIMIT+' 条') : ('展开全部 '+rows.length+' 条');
+        if(foldTip) foldTip.textContent=isExpanded ? ('已展开全部 '+rows.length+' 条') : ('默认展示前 '+FOLD_LIMIT+' 条，共 '+rows.length+' 条');
+      }}
+    }}
+  }}
+  if(foldBtn){{
+    foldBtn.addEventListener('click',function(){{ isExpanded=!isExpanded; render(); }});
   }}
   fTyp.addEventListener('input',render); fSt.addEventListener('input',render); fKw.addEventListener('input',render);
   document.getElementById('btnTheme').onclick=()=>document.body.classList.toggle('theme-dark');
@@ -238,7 +274,7 @@ const PAT_DATA = {pat_json};
     const head=['专利名称','申请号','公开/公告号','申请人','专利类型','IPC分类号','申请日期','法律状态','FTO风险初判','代理机构'];
     const lines=[head.join(',')].concat(PAT_DATA.records.map(r=>head.map(k=>'"'+String(r[k]??'').replace(/"/g,'""')+'"').join(',')));
     const blob=new Blob(['\\uFEFF'+lines.join('\\n')],{{type:'text/csv;charset=utf-8;'}});
-    const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=(PAT_DATA.subject||'技术赛道')+'_专利FTO初筛台账.csv'; a.click();
+    const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=(PAT_DATA.subject||'技术领域')+'_专利FTO初筛台账.csv'; a.click();
   }};
 }})();
 </script>
@@ -248,7 +284,7 @@ const PAT_DATA = {pat_json};
   if(typeof echarts==='undefined'||typeof handaasChartOption!=='function') return;
   document.querySelectorAll('.chart-frame').forEach(function(frame){{
     var el=frame.querySelector('.chart-canvas'); if(!el) return;
-    try{{var spec=JSON.parse(el.getAttribute('data-spec')||'{{}}');var opt=handaasChartOption(spec);if(!opt)return;var ch=echarts.init(el,null,{{renderer:'svg'}});ch.setOption(opt);frame.setAttribute('data-chart-state','interactive');var st=frame.querySelector('.chart-status');if(st)st.textContent='交互视图已就绪';}}catch(e){{}}
+    try{{var spec=JSON.parse(el.getAttribute('data-spec')||'{{}}');var opt=handaasChartOption(spec);if(!opt)return;var ch=echarts.init(el,null,{{renderer:'svg'}});ch.setOption(opt);frame.setAttribute('data-chart-state','ready');var st=frame.querySelector('.chart-status');if(st)st.textContent='交互视图已就绪';}}catch(e){{}}
   }});
 }})();
 </script>
@@ -319,6 +355,7 @@ def render_patent_diag_html(payload: Mapping[str, Any]) -> str:
     type_stat = list(model.get("type_stat") or [])
     val_stat = list(model.get("validity_stat") or [])
     apply_trend = list(model.get("apply_trend") or [])
+    grant_trend = list(model.get("grant_trend") or [])
     records = list(model.get("search_records") or [])
 
     charts: List[str] = []
@@ -333,7 +370,7 @@ def render_patent_diag_html(payload: Mapping[str, Any]) -> str:
     if val_stat:
         charts.append(
             _chart_block(
-                "专利法律有效性分桶（不含程序性状态）",
+                "专利法律状态（不含程序性状态）",
                 "bar",
                 {"type": "bar", "orient": "v", "names": [str(r.get("有效性")) for r in val_stat], "values": [float(r.get("数量") or 0) for r in val_stat]},
             )
@@ -349,6 +386,20 @@ def render_patent_diag_html(payload: Mapping[str, Any]) -> str:
                         "type": "line",
                         "x": [str(r.get("年份")) for r in apply_trend],
                         "series": [{"name": s, "data": [float(r.get(s) or 0) for r in apply_trend]} for s in series_names],
+                    },
+                )
+            )
+    if grant_trend:
+        g_series = [k for k in ("发明授权", "实用新型", "外观设计", "发明申请") if any(k in r for r in grant_trend)]
+        if g_series:
+            charts.append(
+                _chart_block(
+                    "分类型年度专利授权公开走势",
+                    "line",
+                    {
+                        "type": "line",
+                        "x": [str(r.get("年份")) for r in grant_trend],
+                        "series": [{"name": s, "data": [float(r.get(s) or 0) for r in grant_trend]} for s in g_series],
                     },
                 )
             )
@@ -408,7 +459,12 @@ select,input{{padding:6px 9px;border:1px solid var(--border);border-radius:6px;b
 table{{width:100%;border-collapse:collapse;font-size:12px;}} th{{background:var(--navy);color:#fff;text-align:left;padding:8px 10px;}}
 td{{padding:8px 10px;border-bottom:1px solid var(--border);vertical-align:top;}}
 .badge{{display:inline-block;padding:2px 8px;border-radius:999px;background:var(--badge);color:var(--badge-fg);font-size:11px;font-weight:600;}}
-@media print{{.actions,.filter-bar{{display:none !important;}}}}
+.row-extra{{display:none;}}
+.fold-bar{{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;padding-top:8px;border-top:1px dashed var(--border);}}
+.fold-tip{{font-size:11.5px;color:var(--muted);}}
+.btn-mini{{border:1px solid var(--border);background:var(--bg);color:var(--ink);padding:5px 12px;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600;}}
+.btn-mini:hover{{background:var(--navy);color:#fff;border-color:var(--navy);}}
+@media print{{.actions,.filter-bar,.fold-bar{{display:none !important;}} .row-extra{{display:table-row !important;}}}}
 </style>
 </head>
 <body>
@@ -418,13 +474,13 @@ td{{padding:8px 10px;border-bottom:1px solid var(--border);vertical-align:top;}}
     <div class="sub">逐件检索样本：{len(records)} 条 ｜ 扩展探测（质押/缴费/转让/驳回）：{sum(int(x['count']) for x in (model.get('ext_counts') or []))} 条</div>
   </div>
   <div class="actions">
-    <button class="btn" id="btnTheme" type="button">切换暗夜/晴空</button>
+    <button class="btn" id="btnTheme" type="button">切换显示主题</button>
     <button class="btn" id="btnCsv" type="button">导出专利检索 CSV</button>
     <button class="btn" onclick="window.print()" type="button">打印 / 存PDF</button>
   </div>
 </header>
 <main class="wrap">
-  <div class="notice"><strong>FTO 与统计口径声明：</strong>{_esc(model.get('fto_disclaimer'))}</div>
+  <div class="notice"><strong>专利实施自由（FTO）初筛范围：</strong>{_esc(model.get('fto_disclaimer'))}</div>
   {charts_html}
   {forensic_panel_html}
   <section class="card">
@@ -474,7 +530,7 @@ const PAT_DATA = {pat_json};
   if(typeof echarts==='undefined'||typeof handaasChartOption!=='function') return;
   document.querySelectorAll('.chart-frame').forEach(function(frame){{
     var el=frame.querySelector('.chart-canvas'); if(!el) return;
-    try{{var spec=JSON.parse(el.getAttribute('data-spec')||'{{}}');var opt=handaasChartOption(spec);if(!opt)return;var ch=echarts.init(el,null,{{renderer:'svg'}});ch.setOption(opt);frame.setAttribute('data-chart-state','interactive');var st=frame.querySelector('.chart-status');if(st)st.textContent='交互视图已就绪';}}catch(e){{}}
+    try{{var spec=JSON.parse(el.getAttribute('data-spec')||'{{}}');var opt=handaasChartOption(spec);if(!opt)return;var ch=echarts.init(el,null,{{renderer:'svg'}});ch.setOption(opt);frame.setAttribute('data-chart-state','ready');var st=frame.querySelector('.chart-status');if(st)st.textContent='交互视图已就绪';}}catch(e){{}}
   }});
 }})();
 </script>
