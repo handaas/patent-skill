@@ -86,6 +86,15 @@
 | 专利资产运营与年费预警审计 | Word 专报 + Excel 台账 + JSON 数据 | 滞纳宽限期挽救清单、90 天续费排期与内部流转 |
 | 多企专利布局与技术路线对标 | Word 专报 + Excel 台账 + JSON 数据 | 多企五维对比、十年申请授权走势与技术路线分化 |
 
+**快速查看示例交付物**（更多说明见 [示例总览](examples/README.md)）：
+
+| 示例场景 | 快速查看 |
+| --- | --- |
+| 比亚迪股份有限公司 专利大数据报告 | [Word](examples/patent_byd/专利布局与FTO初筛专报_比亚迪股份有限公司.docx) · [Excel](examples/patent_byd/专利布局与FTO初筛台账_比亚迪股份有限公司.xlsx) · [JSON](examples/patent_byd/data.json) · [说明](examples/patent_byd/README.md) |
+| 宁德时代 vs 比亚迪 vs 亿纬锂能 · 多企专利布局与技术路线对标报告 | [Word](examples/patent_compare_battery/多企专利布局与技术路线对标专报_宁德时代_vs_比亚迪_vs_亿纬锂能.docx) · [Excel](examples/patent_compare_battery/多企专利布局与技术路线对标台账_宁德时代_vs_比亚迪_vs_亿纬锂能.xlsx) · [JSON](examples/patent_compare_battery/data.json) · [说明](examples/patent_compare_battery/README.md) |
+| 比亚迪股份有限公司 · 专利资产运营与年费预警专项审计报告 | [Word](examples/patent_ip_audit_byd/专利资产运营与年费预警审计专报_比亚迪股份有限公司.docx) · [Excel](examples/patent_ip_audit_byd/专利资产运营与年费预警审计台账_比亚迪股份有限公司.xlsx) · [JSON](examples/patent_ip_audit_byd/data.json) · [说明](examples/patent_ip_audit_byd/README.md) |
+| 固态电池 · 技术赛道专利全景与 FTO 初筛报告 | [HTML](examples/patent_topic_solid_battery/技术赛道专利全景与FTO看板_固态电池.html) · [Word](examples/patent_topic_solid_battery/技术赛道专利全景与FTO专报_固态电池.docx) · [Excel](examples/patent_topic_solid_battery/技术赛道专利全景与FTO初筛台账_固态电池.xlsx) · [JSON](examples/patent_topic_solid_battery/data.json) · [说明](examples/patent_topic_solid_battery/README.md) |
+
 ## 💡 使用数据时，请留意
 
 - **申请与授权分属不同批次。** 同一年份的申请量与授权量不能直接相除当作“授权通过率”，且发明专利普遍存在约 18 个月公开滞后，最新在途年度不用于同比增速比较。

@@ -123,15 +123,28 @@ python3 patent-skill/scripts/verify_gate.py patent-skill/output/patent_byd
 | 专利资产运营与年费预警审计（`ip_audit`） | Word 专报（`.docx`）+ Excel 台账（`.xlsx`）+ `data.json` |
 | 多企专利布局与技术路线对标（`compare`） | Word 专报（`.docx`）+ Excel 台账（`.xlsx`）+ `data.json` |
 
+### 快速查看示例交付物
+
+全部业务场景示例成品已整理在 [examples/README.md](examples/README.md)，点击下方链接可直接快速查看：
+
+| 示例场景 | 模式 | 快速查看 |
+| --- | --- | --- |
+| 比亚迪股份有限公司 专利大数据报告 | `enterprise` | [Word](examples/patent_byd/专利布局与FTO初筛专报_比亚迪股份有限公司.docx) · [Excel](examples/patent_byd/专利布局与FTO初筛台账_比亚迪股份有限公司.xlsx) · [JSON](examples/patent_byd/data.json) · [说明](examples/patent_byd/README.md) |
+| 宁德时代 vs 比亚迪 vs 亿纬锂能 · 多企专利布局与技术路线对标报告 | `compare` | [Word](examples/patent_compare_battery/多企专利布局与技术路线对标专报_宁德时代_vs_比亚迪_vs_亿纬锂能.docx) · [Excel](examples/patent_compare_battery/多企专利布局与技术路线对标台账_宁德时代_vs_比亚迪_vs_亿纬锂能.xlsx) · [JSON](examples/patent_compare_battery/data.json) · [说明](examples/patent_compare_battery/README.md) |
+| 比亚迪股份有限公司 · 专利资产运营与年费预警专项审计报告 | `ip_audit` | [Word](examples/patent_ip_audit_byd/专利资产运营与年费预警审计专报_比亚迪股份有限公司.docx) · [Excel](examples/patent_ip_audit_byd/专利资产运营与年费预警审计台账_比亚迪股份有限公司.xlsx) · [JSON](examples/patent_ip_audit_byd/data.json) · [说明](examples/patent_ip_audit_byd/README.md) |
+| 固态电池 · 技术赛道专利全景与 FTO 初筛报告 | `topic_landscape` | [HTML](examples/patent_topic_solid_battery/技术赛道专利全景与FTO看板_固态电池.html) · [Word](examples/patent_topic_solid_battery/技术赛道专利全景与FTO专报_固态电池.docx) · [Excel](examples/patent_topic_solid_battery/技术赛道专利全景与FTO初筛台账_固态电池.xlsx) · [JSON](examples/patent_topic_solid_battery/data.json) · [说明](examples/patent_topic_solid_battery/README.md) |
+
 ## 目录结构与延伸阅读
 
 ```text
 patent-skill/
 ├── README.md                      # 安装、配置与使用指南
+├── PRODUCT_README.md              # 面向业务用户的产品介绍与场景说明
 ├── SKILL.md                       # 智能体使用契约、场景路由与写作规范
 ├── requirements.txt               # 本 Skill 独立运行依赖
 ├── agents/openai.yaml             # 智能体元数据定义
 ├── assets/config.example.json     # 脱敏示例配置
+├── examples/                      # 业务场景示例交付物与说明（见 examples/README.md）
 ├── references/
 │   ├── deliverable-spec.md        # 交付物规格说明
 │   └── mcp-tools-reference.md     # MCP 工具参考 — patent-mcp-server
@@ -146,5 +159,7 @@ patent-skill/
 ```
 
 - [使用流程、意图路由与执行契约（SKILL.md）](SKILL.md)
+- [产品介绍与业务场景说明（PRODUCT_README.md）](PRODUCT_README.md)
+- [业务场景示例交付物总览（examples/README.md）](examples/README.md)
 - [交付物规格说明（`patent-skill`）](references/deliverable-spec.md)
 - [MCP 工具参考 — patent-mcp-server](references/mcp-tools-reference.md)
