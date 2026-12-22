@@ -22,15 +22,39 @@
 
 只知道企业简称也可以，系统会尝试补全企业全称；如有同名企业，可提供统一社会信用代码锁定主体。查技术赛道时，直接输入具体技术词（如“固态电池”“碳化硅封装”）即可。
 
-## 🧭 5 个方向，按业务问题选用
+## 🧭 使用场景：怎么提问，能得到什么
 
-| 您想知道 | 可以查看 | 适合用在 |
-| --- | --- | --- |
-| 🧱 企业技术护城河有多厚？ | 发明申请、发明授权、实用新型、外观结构与年度走势 | 尽职调查与合作伙伴技术评估 |
-| 🚧 进军新赛道会撞上谁的专利？ | 赛道公开总量、头部申请人集中度与有效在权清单 | 产品立项前的自由实施（FTO）初筛 |
-| ⏳ 哪些专利快到期或已逾期？ | 6 个月滞纳宽限期、30 天与 90 天续费预警分级清单 | 企业知产内控与年度续费预算排期 |
-| 🔄 专利是内部调拨还是对外交易？ | 转让记录、受让方分布与关联股权背景核验 | 摸清集团研发分工与对外许可动向 |
-| ⚖️ 对手的研发重心往哪走？ | 多企专利规模、发明占比、有效率与 IPC 技术分类矩阵 | 竞品技术路线对比与差异化立项 |
+盘点资产，提供专利权人全称；立项前排查，提供具体技术词，最好补充产品用途。涉及自由实施（FTO）时，先用结果确定需要逐项比对的专利。
+
+复制最接近的问法，换成您的信息即可。点击文件名查看成品，或浏览[全部示例](examples/README.md)。
+
+### 评估技术伙伴，专利主要集中在哪些产品和技术上？
+
+> 请查比亚迪股份有限公司的专利布局，分开发明申请、发明授权、实用新型和外观设计。哪些技术方向最集中，哪些权属或质押记录要进一步看？
+
+**您会得到**：专利类型、年度走势和重点技术分类，以及可核查的专利明细，便于选出与合作产品相关的有效专利。  
+**交付文件**：[Word 专报](examples/patent_byd/专利布局与FTO初筛专报_比亚迪股份有限公司.docx) · [Excel 台账](examples/patent_byd/专利布局与FTO初筛台账_比亚迪股份有限公司.xlsx) · [JSON 数据](examples/patent_byd/data.json) ｜ [单企业专利布局与 FTO 初筛 · 示例说明](examples/patent_byd/README.md)
+
+### 新产品立项，哪些在先专利值得先请代理师审阅？
+
+> 我们准备研发固态电池。请找出这一方向的主要申请人和技术分类，把仍然有效的专利与审查中的申请分开，并列出优先复核的专利号。
+
+**您会得到**：技术分布看板和按法律状态整理的专利清单，便于逐项核对权利要求。初筛结果不等于侵权认定。  
+**交付文件**：[HTML 交互看板](examples/patent_topic_solid_battery/技术赛道专利全景与FTO看板_固态电池.html) · [Word 专报](examples/patent_topic_solid_battery/技术赛道专利全景与FTO专报_固态电池.docx) · [Excel 台账](examples/patent_topic_solid_battery/技术赛道专利全景与FTO初筛台账_固态电池.xlsx) · [JSON 数据](examples/patent_topic_solid_battery/data.json) ｜ [技术赛道全景与 FTO 初筛 · 示例说明](examples/patent_topic_solid_battery/README.md)
+
+### 安排年费预算，哪些专利最紧急，应该由谁核对？
+
+> 请查比亚迪股份有限公司的专利年费，区分已逾期、未来 30 天和第 31–90 天需处理的项目。近期转让的专利请标明受让方及其与集团的关系。
+
+**您会得到**：按时限整理的缴费提醒与转让记录，可先核实宽限期、最新权利人及缴费凭证，再安排续费。  
+**交付文件**：[Word 专报](examples/patent_ip_audit_byd/专利资产运营与年费预警审计专报_比亚迪股份有限公司.docx) · [Excel 台账](examples/patent_ip_audit_byd/专利资产运营与年费预警审计台账_比亚迪股份有限公司.xlsx) · [JSON 数据](examples/patent_ip_audit_byd/data.json) ｜ [专利资产运营与年费预警审计 · 示例说明](examples/patent_ip_audit_byd/README.md)
+
+### 做研发规划，几家同行的技术路线在哪里分化？
+
+> 请对比宁德时代、比亚迪和亿纬锂能近十年的专利申请与授权走势，看看各家的发明占比、有效专利和主攻技术分类有什么区别。
+
+**您会得到**：分企业的技术分类对照和历年趋势，能区分专利总量、有效比例与技术侧重，选出值得深入阅读的专利方向。  
+**交付文件**：[Word 专报](examples/patent_compare_battery/多企专利布局与技术路线对标专报_宁德时代_vs_比亚迪_vs_亿纬锂能.docx) · [Excel 台账](examples/patent_compare_battery/多企专利布局与技术路线对标台账_宁德时代_vs_比亚迪_vs_亿纬锂能.xlsx) · [JSON 数据](examples/patent_compare_battery/data.json) ｜ [多企专利布局与技术路线对标 · 示例说明](examples/patent_compare_battery/README.md)
 
 ## 🔬 示例解读｜总量第一，发明含金量和有效率也第一吗？
 
@@ -76,24 +100,6 @@
 | 赛道检索场景交互看图、筛选清单 | 汇报评审、批注留档与高层阅读 | 逐件核查专利、年费与复核进度 | 结构化留底与业务系统对接 |
 
 含交互看板的场景支持在浏览器中直接打印或导出 PDF。
-
-### 📂 适用场景与交付组合
-
-| 适用场景 | 交付组合 | 推荐关注 |
-| --- | --- | --- |
-| 单企业专利布局与 FTO 初筛 | Word 专报 + Excel 台账 + JSON 数据 | 发明授权占比、核心技术聚类与权属质押核查 |
-| 技术赛道全景与 FTO 初筛 | HTML 交互看板 + Word 专报 + Excel 台账 + JSON 数据 | 头部申请人集中度、有效在权清单与规避初筛 |
-| 专利资产运营与年费预警审计 | Word 专报 + Excel 台账 + JSON 数据 | 滞纳宽限期挽救清单、90 天续费排期与内部流转 |
-| 多企专利布局与技术路线对标 | Word 专报 + Excel 台账 + JSON 数据 | 多企五维对比、十年申请授权走势与技术路线分化 |
-
-**快速查看示例交付物**（更多说明见 [示例总览](examples/README.md)）：
-
-| 示例场景 | 快速查看 |
-| --- | --- |
-| 比亚迪股份有限公司 专利大数据报告 | [Word](examples/patent_byd/专利布局与FTO初筛专报_比亚迪股份有限公司.docx) · [Excel](examples/patent_byd/专利布局与FTO初筛台账_比亚迪股份有限公司.xlsx) · [JSON](examples/patent_byd/data.json) · [说明](examples/patent_byd/README.md) |
-| 宁德时代 vs 比亚迪 vs 亿纬锂能 · 多企专利布局与技术路线对标报告 | [Word](examples/patent_compare_battery/多企专利布局与技术路线对标专报_宁德时代_vs_比亚迪_vs_亿纬锂能.docx) · [Excel](examples/patent_compare_battery/多企专利布局与技术路线对标台账_宁德时代_vs_比亚迪_vs_亿纬锂能.xlsx) · [JSON](examples/patent_compare_battery/data.json) · [说明](examples/patent_compare_battery/README.md) |
-| 比亚迪股份有限公司 · 专利资产运营与年费预警专项审计报告 | [Word](examples/patent_ip_audit_byd/专利资产运营与年费预警审计专报_比亚迪股份有限公司.docx) · [Excel](examples/patent_ip_audit_byd/专利资产运营与年费预警审计台账_比亚迪股份有限公司.xlsx) · [JSON](examples/patent_ip_audit_byd/data.json) · [说明](examples/patent_ip_audit_byd/README.md) |
-| 固态电池 · 技术赛道专利全景与 FTO 初筛报告 | [HTML](examples/patent_topic_solid_battery/技术赛道专利全景与FTO看板_固态电池.html) · [Word](examples/patent_topic_solid_battery/技术赛道专利全景与FTO专报_固态电池.docx) · [Excel](examples/patent_topic_solid_battery/技术赛道专利全景与FTO初筛台账_固态电池.xlsx) · [JSON](examples/patent_topic_solid_battery/data.json) · [说明](examples/patent_topic_solid_battery/README.md) |
 
 ## 💡 使用数据时，请留意
 
