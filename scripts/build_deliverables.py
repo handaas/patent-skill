@@ -246,6 +246,41 @@ def _clean_v3_bundle(payload: Mapping[str, Any]) -> Dict[str, Any]:
     ds["scenario_mode"] = scen_mode
     core = out.setdefault("core_analysis", {})
     core["scenario_mode"] = scen_mode
+
+    en = ds.get("enabled_modules") if isinstance(ds.get("enabled_modules"), Mapping) else {}
+    pf = core.get("patent_forensics") if isinstance(core.get("patent_forensics"), dict) else None
+    deep_on = bool(
+        pf.get("deep_probe_enabled")
+        if (isinstance(pf, Mapping) and "deep_probe_enabled" in pf)
+        else en.get("deep_probe_enabled", scen_mode != "topic_landscape")
+    )
+    ext_on = bool(
+        pf.get("extended_enabled")
+        if (isinstance(pf, Mapping) and "extended_enabled" in pf)
+        else en.get("extended_enabled", True)
+    )
+    if scen_mode == "enterprise":
+        if not ext_on:
+            for ckey in ("pledge_records", "fee_records", "transfer_records", "rejection_records"):
+                core.pop(ckey, None)
+            out.pop("risk_dual_track", None)
+            core.pop("patent_fto", None)
+            if isinstance(pf, dict):
+                pf["extended_enabled"] = False
+                pf["lifecycle_risks"] = []
+                if isinstance(pf.get("summary_kpis"), dict):
+                    pf["summary_kpis"].pop("pledge_transfer_alerts", None)
+        if not deep_on and isinstance(pf, dict):
+            pf["deep_probe_enabled"] = False
+            pf["counterparty_matrix"] = []
+            if isinstance(pf.get("summary_kpis"), dict):
+                pf["summary_kpis"].pop("probed_counterparties", None)
+                pf["summary_kpis"].pop("affiliate_counterparties", None)
+    elif scen_mode == "ip_audit" and not deep_on:
+        ia = core.get("ip_audit")
+        if isinstance(ia, dict) and isinstance(ia.get("transfer_audit"), dict):
+            ia["transfer_audit"]["counterparty_matrix"] = []
+
     if scen_mode in ("enterprise", "topic_landscape") and "patent_fto" not in core:
         core["patent_fto"] = build_patent_fto_model(out, dry_run=bool(ds.get("dry_run")))
     for k in ("abstract", "summary"):

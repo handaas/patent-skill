@@ -19,6 +19,22 @@ LAYOUT_MODE = 'standard'
 
 DOMAIN_GLOSSARY: List[Tuple[str, str]] = [('有效发明专利占比', '已获授权且维持有效的发明专利占专利总量的比例，用于说明专利类型和有效状态的分布。'), ('FTO（自由实施排查）', 'Freedom to Operate，排查目标产品或技术在特定区域落地时可能触及的专利壁垒、失效状态与权属纠纷线索。'), ('专利质押与转让动态', '分别记录质押、转入和转出的登记日期及当事人。交易目的需结合相关合同核实。'), ('驳回率与年费维持', '驳回与未缴年费终止属于不同处理结果，按公告分别统计。'), ('代理机构集中度', '单一专利代理机构集中承接高比例申请，可据此查找主要受托机构。'), ('共研与受让方穿透', '穿透共同申请人、受让方及质权人的股权关联，识别产学研生态或集团内的权利变更。')]
 
+
+def get_domain_glossary(payload: Mapping[str, Any] | None = None) -> List[Tuple[str, str]]:
+    """Filter domain glossary items according to enabled_modules switches."""
+    if not isinstance(payload, Mapping):
+        return list(DOMAIN_GLOSSARY)
+    ds_en = ((payload.get("data_source") or {}).get("enabled_modules") or {}) if isinstance(payload.get("data_source"), Mapping) else {}
+    pf = ((payload.get("core_analysis") or {}).get("patent_forensics") or {}) if isinstance(payload.get("core_analysis"), Mapping) else {}
+    deep_on = bool(pf.get("deep_probe_enabled") if "deep_probe_enabled" in pf else ds_en.get("deep_probe_enabled", True))
+    ext_on = bool(pf.get("extended_enabled") if "extended_enabled" in pf else ds_en.get("extended_enabled", True))
+    excluded: set[str] = set()
+    if not deep_on:
+        excluded.add("共研与受让方穿透")
+    if not ext_on:
+        excluded.update({"专利质押与转让动态", "驳回率与年费维持"})
+    return [(t, d) for t, d in DOMAIN_GLOSSARY if t not in excluded]
+
 _LEGACY_COPY_REPLACEMENTS: Tuple[Tuple[str, str], ...] = (
     (
         "明细含未完整采集的来源，数量与范围详见查询口径；不能据此推断总体。",
@@ -288,7 +304,18 @@ def _extract_caliber(payload: Mapping[str, Any]) -> Dict[str, Any]:
 
     ref = sanitize_scope_copy(cal.get("reference_basis") or "")
     if not ref or ref == "-":
-        ref = DOMAIN_REF_BASIS
+        ds_en = ds.get("enabled_modules") if isinstance(ds.get("enabled_modules"), Mapping) else {}
+        pf = ((payload.get("core_analysis") or {}).get("patent_forensics") or {}) if isinstance(payload.get("core_analysis"), Mapping) else {}
+        deep_on = bool(pf.get("deep_probe_enabled") if "deep_probe_enabled" in pf else ds_en.get("deep_probe_enabled", True))
+        ext_on = bool(pf.get("extended_enabled") if "extended_enabled" in pf else ds_en.get("extended_enabled", True))
+        if deep_on and ext_on:
+            ref = DOMAIN_REF_BASIS
+        elif ext_on:
+            ref = "国家知识产权局公开专利著录项目、法律状态（授权/实质审查/失效/驳回）、专利转让与许可备案及专利权质押登记。"
+        elif deep_on:
+            ref = "国家知识产权局公开专利著录项目、法律状态（授权/实质审查/失效/驳回）及关联主体工商信息。"
+        else:
+            ref = "国家知识产权局公开专利著录项目及法律状态（授权/实质审查/失效/驳回）。"
 
     attn_points = [
         "资料范围：报告采用公开登记、公告和统计资料。未公开的协议及内部台账不在本次查阅范围内，部分公示可能晚于实际变更。",
@@ -580,7 +607,7 @@ def _render_top_v2_blocks(payload: Mapping[str, Any]) -> Tuple[str, str]:
 
     gloss_items = "".join(
         f'<div class="bv-gloss-item"><div class="bv-gloss-term">{_esc(term)}</div><div class="bv-gloss-def">{_esc(defn)}</div></div>'
-        for term, defn in DOMAIN_GLOSSARY
+        for term, defn in get_domain_glossary(payload)
     )
     bottom_html = (
         '<section class="v2-sec" id="v2-glossary">'
@@ -666,7 +693,7 @@ def _render_risk_dual_section_html(payload: Mapping[str, Any]) -> str:
 def _apply_flow_safe(_d: str, _payload: Mapping[str, Any]) -> str:
     try:
         from report_layout_flow import apply_institutional_html_flow as _af
-        return _af(_d, _payload, fallback_glossary=DOMAIN_GLOSSARY)
+        return _af(_d, _payload, fallback_glossary=get_domain_glossary(_payload))
     except Exception:
         return _d
 
@@ -737,7 +764,7 @@ def enhance_flagship_html(raw_html: str, payload: Mapping[str, Any]) -> str:
 
     try:
         from report_layout_flow import apply_institutional_html_flow as _apply_flow
-        doc = _apply_flow(doc, payload, fallback_glossary=DOMAIN_GLOSSARY)
+        doc = _apply_flow(doc, payload, fallback_glossary=get_domain_glossary(payload))
     except Exception:
         pass
     return _apply_flow_safe(doc, payload)
@@ -801,7 +828,7 @@ def render_domain_brief_md(payload: Mapping[str, Any]) -> str:
     for it in hyg["findings"]:
         lines.append(f"- **{it.get('问题类型', '-')}**：{highlight_conclusion_markdown(it.get('发现情况', '-'))} → 处理方式：{highlight_conclusion_markdown(it.get('处理方式', '-'))}")
     lines.extend(["", "## 五、指标口径与专业术语注释", ""])
-    for term, defn in DOMAIN_GLOSSARY:
+    for term, defn in get_domain_glossary(payload):
         lines.append(f"- **{term}**：{defn}")
     lines.extend([
         "",

@@ -1249,13 +1249,21 @@ def _assemble_ip_audit_payload(
                 f"近期专利转让明细（实采 {len(tr_records_clean)} / 上游 {tr_total:,} 件）、"
                 f"驳回复审记录（实采 {len(rej_records_clean)} / 上游 {rej_total} 件）及专利质押记录（{pl_total} 条）。"
             ),
-            "reference_basis": "国家知识产权局公开专利统计、年费应缴与宽限期队列、专利权转移备案、发明专利驳回复审期限公告、质押登记公示及交易对手工商股权穿透记录。",
+            "reference_basis": (
+                "国家知识产权局公开专利统计、年费应缴与宽限期队列、专利权转移备案、发明专利驳回复审期限公告、质押登记公示及交易对手工商股权穿透记录。"
+                if deep_probe_enabled
+                else "国家知识产权局公开专利统计、年费应缴与宽限期队列、专利权转移备案、发明专利驳回复审期限公告及质押登记公示。"
+            ),
             "products": [p["name"] for p in products],
             "limit": (
                 "1. 年费滞纳宽限期口径：年费预警数据源聚焦近 6 个月逾期宽限期（-180 至 -1 天）及未来 90 天内到期专利，超 90 天远期专利不在此紧急预警池中；逾期未满 6 个月且未终止的专利仍可通过补缴年费+滞纳金挽救。"
                 " 2. 申请与授权分列纪律：发明申请与发明授权分属不同审查批次，严禁直接相除作为通过率。"
-                " 3. 转让内外部定性：结合工商四级股权/实控人/高管核验与集团字号特征综合判定，未穿透的尾部主体建议签约或并购前人工复核。"
-                " 4. 法律意见边界：本审计报告用于企业 IP 资产内控、年费排期与尽调初筛，不替代专利代理师官方系统实时缴费核对与正式法律意见书。"
+                + (
+                    " 3. 转让内外部定性：结合工商四级股权/实控人/高管核验与集团字号特征综合判定，未穿透的尾部主体建议签约或并购前人工复核。"
+                    if deep_probe_enabled
+                    else " 3. 转让内外部定性：基于公开转让主体名称与集团字号特征初步归类，签约或并购前建议对交易对手方开展人工股权核验。"
+                )
+                + " 4. 法律意见边界：本审计报告用于企业 IP 资产内控、年费排期与尽调初筛，不替代专利代理师官方系统实时缴费核对与正式法律意见书。"
             ),
         },
         "core_analysis": core,
@@ -1369,7 +1377,11 @@ def build_ip_audit_payload(
     return report
 
 
-def build_ip_audit_dry_run_payload(enterprise: str = "示例新能源科技股份有限公司") -> Dict[str, Any]:
+def build_ip_audit_dry_run_payload(
+    enterprise: str = "示例新能源科技股份有限公司",
+    *,
+    deep_probe: bool = True,
+) -> Dict[str, Any]:
     ent = (enterprise or "示例新能源科技股份有限公司").strip()
     stats_raw = {
         "patentTypeStat": {
@@ -1388,45 +1400,49 @@ def build_ip_audit_dry_run_payload(enterprise: str = "示例新能源科技股�
     fee_raw = {
         "total": 6,
         "resultList": [
-            {"_id": "f1", "patentName": "一种高镍三元正极材料涂覆方法（样例）", "patentApplicationNum": "CN201910112233.1", "patentPubNum": "CN111223344B", "patentType": "发明授权", "patentPaidDate": "2026-07-15", "patentPaidRemainDateNum": -146, "calPatentLegalStatus": "授权", "patentApplicationDate": "2019-07-15"},
-            {"_id": "f2", "patentName": "一种电芯防爆阀结构（样例）", "patentApplicationNum": "CN201820445566.2", "patentPubNum": "CN208991122U", "patentType": "实用新型", "patentPaidDate": "2026-06-20", "patentPaidRemainDateNum": -171, "calPatentLegalStatus": "专利权终止", "patentApplicationDate": "2018-06-20"},
-            {"_id": "f3", "patentName": "固态电解质成膜工艺及电芯（样例）", "patentApplicationNum": "CN202110778899.3", "patentPubNum": "CN114556677B", "patentType": "发明授权", "patentPaidDate": "2026-12-22", "patentPaidRemainDateNum": 14, "calPatentLegalStatus": "授权", "patentApplicationDate": "2021-12-22"},
-            {"_id": "f4", "patentName": "液冷电池包热管理底板（样例）", "patentApplicationNum": "CN202220998877.4", "patentPubNum": "CN217889900U", "patentType": "实用新型", "patentPaidDate": "2027-02-10", "patentPaidRemainDateNum": 64, "calPatentLegalStatus": "授权", "patentApplicationDate": "2022-02-10"},
-            {"_id": "f5", "patentName": "充放电均衡控制电路（样例）", "patentApplicationNum": "CN202010334455.5", "patentPubNum": "CN113334455B", "patentType": "发明授权", "patentPaidDate": "2027-04-18", "patentPaidRemainDateNum": 131, "calPatentLegalStatus": "授权", "patentApplicationDate": "2020-04-18"},
-            {"_id": "f6", "patentName": "车用模组端板外观（样例）", "patentApplicationNum": "CN202330112233.6", "patentPubNum": "CN308112233S", "patentType": "外观设计", "patentPaidDate": "2027-08-20", "patentPaidRemainDateNum": 255, "calPatentLegalStatus": "授权", "patentApplicationDate": "2023-08-20"},
+            {"_id": "f1", "patentName": "一种高镍三元正极材料涂覆方法", "patentApplicationNum": "CN201910112233.1", "patentPubNum": "CN111223344B", "patentType": "发明授权", "patentPaidDate": "2026-07-15", "patentPaidRemainDateNum": -146, "calPatentLegalStatus": "授权", "patentApplicationDate": "2019-07-15"},
+            {"_id": "f2", "patentName": "一种电芯防爆阀结构", "patentApplicationNum": "CN201820445566.2", "patentPubNum": "CN208991122U", "patentType": "实用新型", "patentPaidDate": "2026-06-20", "patentPaidRemainDateNum": -171, "calPatentLegalStatus": "专利权终止", "patentApplicationDate": "2018-06-20"},
+            {"_id": "f3", "patentName": "固态电解质成膜工艺及电芯", "patentApplicationNum": "CN202110778899.3", "patentPubNum": "CN114556677B", "patentType": "发明授权", "patentPaidDate": "2026-12-22", "patentPaidRemainDateNum": 14, "calPatentLegalStatus": "授权", "patentApplicationDate": "2021-12-22"},
+            {"_id": "f4", "patentName": "液冷电池包热管理底板", "patentApplicationNum": "CN202220998877.4", "patentPubNum": "CN217889900U", "patentType": "实用新型", "patentPaidDate": "2027-02-10", "patentPaidRemainDateNum": 64, "calPatentLegalStatus": "授权", "patentApplicationDate": "2022-02-10"},
+            {"_id": "f5", "patentName": "充放电均衡控制电路", "patentApplicationNum": "CN202010334455.5", "patentPubNum": "CN113334455B", "patentType": "发明授权", "patentPaidDate": "2027-04-18", "patentPaidRemainDateNum": 131, "calPatentLegalStatus": "授权", "patentApplicationDate": "2020-04-18"},
+            {"_id": "f6", "patentName": "车用模组端板外观", "patentApplicationNum": "CN202330112233.6", "patentPubNum": "CN308112233S", "patentType": "外观设计", "patentPaidDate": "2027-08-20", "patentPaidRemainDateNum": 255, "calPatentLegalStatus": "授权", "patentApplicationDate": "2023-08-20"},
         ],
     }
     tr_raw = {
         "total": 4,
         "resultList": [
-            {"patentId": "t1", "patentName": "快充锂电负极极片结构（样例）", "patentApplicationNum": "CN202310011223.4", "patentType": "发明授权", "patentTransferDate": "2026-08-18", "transferorList": [{"name": ent}], "assigneeList": [{"name": ent}, {"name": f"{short_enterprise_name(ent)}电池制造有限公司"}], "calPatentLegalStatus": "专利申请权、专利权的转移"},
-            {"patentId": "t2", "patentName": "高压直流继电器保护电路（样例）", "patentApplicationNum": "CN202210556677.8", "patentType": "发明授权", "patentTransferDate": "2026-05-12", "transferorList": [{"name": "示例外部传感科技有限公司"}], "assigneeList": [{"name": ent}], "calPatentLegalStatus": "专利申请权、专利权的转移"},
-            {"patentId": "t3", "patentName": "储能集装箱散热风道（样例）", "patentApplicationNum": "CN202420123456.1", "patentType": "实用新型", "patentTransferDate": "2025-11-04", "transferorList": [{"name": ent}], "assigneeList": [{"name": f"{short_enterprise_name(ent)}储能系统有限公司"}], "calPatentLegalStatus": "专利申请权、专利权的转移"},
+            {"patentId": "t1", "patentName": "快充锂电负极极片结构", "patentApplicationNum": "CN202310011223.4", "patentType": "发明授权", "patentTransferDate": "2026-08-18", "transferorList": [{"name": ent}], "assigneeList": [{"name": ent}, {"name": f"{short_enterprise_name(ent)}电池制造有限公司"}], "calPatentLegalStatus": "专利申请权、专利权的转移"},
+            {"patentId": "t2", "patentName": "高压直流继电器保护电路", "patentApplicationNum": "CN202210556677.8", "patentType": "发明授权", "patentTransferDate": "2026-05-12", "transferorList": [{"name": "示例外部传感科技有限公司"}], "assigneeList": [{"name": ent}], "calPatentLegalStatus": "专利申请权、专利权的转移"},
+            {"patentId": "t3", "patentName": "储能集装箱散热风道", "patentApplicationNum": "CN202420123456.1", "patentType": "实用新型", "patentTransferDate": "2025-11-04", "transferorList": [{"name": ent}], "assigneeList": [{"name": f"{short_enterprise_name(ent)}储能系统有限公司"}], "calPatentLegalStatus": "专利申请权、专利权的转移"},
         ],
     }
     rej_raw = {
         "rejectionPatentCount": 28,
         "rejectionPatentList": [
-            {"_id": "r1", "patentName": "基于AI预测的电池SOH估计算法（样例）", "patentApplicationNum": "CN202310889900.1", "patentPubNum": "CN117889900A", "patentType": "发明申请", "patentAgency": "示例远景知识产权代理有限公司", "patentApplicationDate": "2023-06-10", "patentRejectedDate": "2026-09-14", "patentRejectedRemainDateNum": 5, "calPatentLegalStatus": "实质审查的生效"},
-            {"_id": "r2", "patentName": "无钴正极前驱体共沉淀方法（样例）", "patentApplicationNum": "CN202211223344.2", "patentPubNum": "CN116223344A", "patentType": "发明申请", "patentAgency": "示例远景知识产权代理有限公司", "patentApplicationDate": "2022-10-08", "patentRejectedDate": "2026-09-25", "patentRejectedRemainDateNum": 16, "calPatentLegalStatus": "实质审查的生效"},
-            {"_id": "r3", "patentName": "双面水冷模组密封工艺（样例）", "patentApplicationNum": "CN202310445566.3", "patentPubNum": "CN117445566A", "patentType": "发明申请", "patentAgency": "示例华南专利代理事务所", "patentApplicationDate": "2023-04-12", "patentRejectedDate": "2026-10-02", "patentRejectedRemainDateNum": 23, "calPatentLegalStatus": "实质审查的生效"},
+            {"_id": "r1", "patentName": "基于AI预测的电池SOH估计算法", "patentApplicationNum": "CN202310889900.1", "patentPubNum": "CN117889900A", "patentType": "发明申请", "patentAgency": "示例远景知识产权代理有限公司", "patentApplicationDate": "2023-06-10", "patentRejectedDate": "2026-09-14", "patentRejectedRemainDateNum": 5, "calPatentLegalStatus": "实质审查的生效"},
+            {"_id": "r2", "patentName": "无钴正极前驱体共沉淀方法", "patentApplicationNum": "CN202211223344.2", "patentPubNum": "CN116223344A", "patentType": "发明申请", "patentAgency": "示例远景知识产权代理有限公司", "patentApplicationDate": "2022-10-08", "patentRejectedDate": "2026-09-25", "patentRejectedRemainDateNum": 16, "calPatentLegalStatus": "实质审查的生效"},
+            {"_id": "r3", "patentName": "双面水冷模组密封工艺", "patentApplicationNum": "CN202310445566.3", "patentPubNum": "CN117445566A", "patentType": "发明申请", "patentAgency": "示例华南专利代理事务所", "patentApplicationDate": "2023-04-12", "patentRejectedDate": "2026-10-02", "patentRejectedRemainDateNum": 23, "calPatentLegalStatus": "实质审查的生效"},
         ],
     }
     pl_raw = {
         "pledgePatentCount": 1,
         "pledgePatentList": [
-            {"_id": "p1", "patentName": "早期磷酸铁锂正极制备工艺（样例）", "patentApplicationNum": "CN201510112233.9", "patentType": "发明授权", "patentPledgee": "示例商业银行科技支行", "pledgeRegDate": "2023-09-18", "calPatentLegalStatus": "专利权质押登记、变更及注销", "patentAgency": "示例华南专利代理事务所"},
+            {"_id": "p1", "patentName": "早期磷酸铁锂正极制备工艺", "patentApplicationNum": "CN201510112233.9", "patentType": "发明授权", "patentPledgee": "示例商业银行科技支行", "pledgeRegDate": "2023-09-18", "calPatentLegalStatus": "专利权质押登记、变更及注销", "patentAgency": "示例华南专利代理事务所"},
         ],
     }
-    probe = {
-        "probed_count": 2,
-        "classified_counterparties": [
-            {"name": f"{short_enterprise_name(ent)}电池制造有限公司", "ip_role": "转让受让人", "count": 1, "oper_status": "存续", "affiliation": "内部关联方/集团实体", "evidence_chain": "【样例演练】直接控股子公司（100%持股）", "is_affiliate": True},
-            {"name": "示例外部传感科技有限公司", "ip_role": "转让人", "count": 1, "oper_status": "存续", "affiliation": "外部第三方主体", "evidence_chain": "【样例演练】未发现1–4级共同股权、实控人或高管交叉", "is_affiliate": False},
-        ],
-        "errors": [],
-    }
-    hyg = summarize_hygiene([{"dataset": "专利资产运营审计(样例)", "raw_count": 13, "dedup_removed": 0, "clean_count": 13, "anomaly_count": 0, "anomalies": []}])
+    probe = (
+        {
+            "probed_count": 2,
+            "classified_counterparties": [
+                {"name": f"{short_enterprise_name(ent)}电池制造有限公司", "ip_role": "转让受让人", "count": 1, "oper_status": "存续", "affiliation": "内部关联方/集团实体", "evidence_chain": "直接控股子公司（100%持股）", "is_affiliate": True},
+                {"name": "示例外部传感科技有限公司", "ip_role": "转让人", "count": 1, "oper_status": "存续", "affiliation": "外部第三方主体", "evidence_chain": "未发现1–4级共同股权、实控人或高管交叉", "is_affiliate": False},
+            ],
+            "errors": [],
+        }
+        if deep_probe
+        else None
+    )
+    hyg = summarize_hygiene([{"dataset": "专利资产运营审计", "raw_count": 13, "dedup_removed": 0, "clean_count": 13, "anomaly_count": 0, "anomalies": []}])
     return _assemble_ip_audit_payload(
         enterprise=ent,
         stats_raw=stats_raw,
@@ -1438,7 +1454,7 @@ def build_ip_audit_dry_run_payload(enterprise: str = "示例新能源科技股�
         data_hygiene=hyg,
         paginated_map={},
         dry_run=True,
-        deep_probe_enabled=True,
+        deep_probe_enabled=bool(deep_probe),
     )
 
 
@@ -2406,14 +2422,14 @@ def build_peer_compare_dry_run_payload(enterprises: Sequence[str]) -> Dict[str, 
             "search_raw": {
                 "total": ia + il + ut + de,
                 "resultList": [
-                    {"patentName": f"{short_enterprise_name(ent)}高能量密度电芯模组方案（样例{j}）", "patentApplicationNum": f"CN2024100{idx}{j}001.1", "patentType": "发明授权" if j % 2 == 0 else "发明申请", "patentApplicationDate": f"2024-0{j + 1}-12", "calPatentLegalStatus": "授权" if j % 2 == 0 else "实质审查的生效", "patentAgency": "示例知识产权代理有限公司", "patentIPC": [ipcs[j % len(ipcs)]]}
+                    {"patentName": f"{short_enterprise_name(ent)}高能量密度电芯模组方案-{j + 1}", "patentApplicationNum": f"CN2024100{idx}{j}001.1", "patentType": "发明授权" if j % 2 == 0 else "发明申请", "patentApplicationDate": f"2024-0{j + 1}-12", "calPatentLegalStatus": "授权" if j % 2 == 0 else "实质审查的生效", "patentAgency": "示例知识产权代理有限公司", "patentIPC": [ipcs[j % len(ipcs)]]}
                     for j in range(4)
                 ],
             },
-            "transfer_raw": {"total": tr_t, "resultList": [{"patentId": f"t{idx}", "patentName": "模组热管理组件（样例）", "patentApplicationNum": f"CN2023100{idx}99.1", "patentType": "发明授权", "patentTransferDate": "2026-06-15", "transferorList": [{"name": ent}], "assigneeList": [{"name": f"{short_enterprise_name(ent)}制造子公司"}], "calPatentLegalStatus": "专利申请权、专利权的转移"}]},
-            "fee_raw": {"total": fe_t, "resultList": [{"_id": f"f{idx}", "patentName": "电池极片结构（样例）", "patentApplicationNum": f"CN2020100{idx}88.2", "patentType": "发明授权", "patentPaidDate": "2026-10-01", "patentPaidRemainDateNum": -35 if idx == 1 else 25, "calPatentLegalStatus": "授权"}]},
-            "rejection_raw": {"rejectionPatentCount": rj_t, "rejectionPatentList": [{"_id": f"r{idx}", "patentName": "快充均衡策略（样例）", "patentApplicationNum": f"CN2022100{idx}77.3", "patentType": "发明申请", "patentAgency": "示例远景代理所", "patentRejectedDate": "2026-09-10", "patentRejectedRemainDateNum": 12, "calPatentLegalStatus": "实质审查的生效"}]},
-            "pledge_raw": {"pledgePatentCount": pl_t, "pledgePatentList": ([{"_id": f"p{idx}", "patentName": "早期工艺专利（样例）", "patentApplicationNum": f"CN2014100{idx}66.4", "patentType": "发明授权", "patentPledgee": "示例银行", "pledgeRegDate": "2023-11-05", "calPatentLegalStatus": "专利权质押登记、变更及注销"}] if pl_t > 0 else [])},
+            "transfer_raw": {"total": tr_t, "resultList": [{"patentId": f"t{idx}", "patentName": "模组热管理组件", "patentApplicationNum": f"CN2023100{idx}99.1", "patentType": "发明授权", "patentTransferDate": "2026-06-15", "transferorList": [{"name": ent}], "assigneeList": [{"name": f"{short_enterprise_name(ent)}制造子公司"}], "calPatentLegalStatus": "专利申请权、专利权的转移"}]},
+            "fee_raw": {"total": fe_t, "resultList": [{"_id": f"f{idx}", "patentName": "电池极片结构", "patentApplicationNum": f"CN2020100{idx}88.2", "patentType": "发明授权", "patentPaidDate": "2026-10-01", "patentPaidRemainDateNum": -35 if idx == 1 else 25, "calPatentLegalStatus": "授权"}]},
+            "rejection_raw": {"rejectionPatentCount": rj_t, "rejectionPatentList": [{"_id": f"r{idx}", "patentName": "快充均衡策略", "patentApplicationNum": f"CN2022100{idx}77.3", "patentType": "发明申请", "patentAgency": "示例远景代理所", "patentRejectedDate": "2026-09-10", "patentRejectedRemainDateNum": 12, "calPatentLegalStatus": "实质审查的生效"}]},
+            "pledge_raw": {"pledgePatentCount": pl_t, "pledgePatentList": ([{"_id": f"p{idx}", "patentName": "早期工艺专利", "patentApplicationNum": f"CN2014100{idx}66.4", "patentType": "发明授权", "patentPledgee": "示例银行", "pledgeRegDate": "2023-11-05", "calPatentLegalStatus": "专利权质押登记、变更及注销"}] if pl_t > 0 else [])},
         })
-    hyg = summarize_hygiene([{"dataset": "多企专利对标(样例)", "raw_count": len(names) * 4, "dedup_removed": 0, "clean_count": len(names) * 4, "anomaly_count": 0, "anomalies": []}])
+    hyg = summarize_hygiene([{"dataset": "多企专利对标", "raw_count": len(names) * 4, "dedup_removed": 0, "clean_count": len(names) * 4, "anomaly_count": 0, "anomalies": []}])
     return _assemble_peer_compare_payload(peer_inputs=peer_inputs, data_hygiene=hyg, paginated_map={}, dry_run=True)

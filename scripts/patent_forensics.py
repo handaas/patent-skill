@@ -82,21 +82,80 @@ def extract_ip_counterparties(
     return sorted(merged.values(), key=lambda x: (-x["count"], x["name"]))
 
 
-def _dry_run_patent_forensics(subject_name: str) -> Dict[str, Any]:
+def _dry_run_patent_forensics(
+    subject_name: str,
+    *,
+    deep_probe_enabled: bool = True,
+    extended_enabled: bool = True,
+) -> Dict[str, Any]:
+    lifecycle_risks = (
+        [
+            {"category": "专利质押融资", "count": 1, "detail": "核心授权专利存在质权担保登记，并购/授权前需核查主债权履约状态"},
+            {"category": "专利权属转让", "count": 1, "detail": "存在向内部子公司权属转移记录，需确认权属链完整性"},
+            {"category": "驳回或未缴年费失效", "count": 1, "detail": "样本含已驳回/未缴年费终止线索，核查是否为非核心边缘方案"},
+        ]
+        if extended_enabled
+        else []
+    )
+    counterparty_matrix = (
+        [
+            {
+                "name": f"{subject_name[:6]}精密控制子公司",
+                "ip_role": "联合申请人 / 转让交易方" if extended_enabled else "联合申请人",
+                "count": 2 if extended_enabled else 1,
+                "oper_status": "存续",
+                "affiliation": "内部关联方/集团实体",
+                "evidence_chain": "直接控股子公司（100%持股）",
+                "is_affiliate": True,
+            },
+            *(
+                [
+                    {
+                        "name": "示例商业银行科技支行",
+                        "ip_role": "专利质权/出质方",
+                        "count": 1,
+                        "oper_status": "存续",
+                        "affiliation": "外部第三方主体",
+                        "evidence_chain": "未发现1–4级共同股权、实控人或高管交叉",
+                        "is_affiliate": False,
+                    }
+                ]
+                if extended_enabled
+                else []
+            ),
+        ]
+        if deep_probe_enabled
+        else []
+    )
+    if deep_probe_enabled and extended_enabled:
+        methodology = "结合发明含金量与联合研发、代理集中度、质押失效核查，以及对共研、受让与质权人内部集团归属与外部商业化区分。"
+    elif extended_enabled:
+        methodology = "结合发明含金量与联合研发、代理集中度，以及专利质押、年费、转让与驳回记录核查。"
+    elif deep_probe_enabled:
+        methodology = "结合发明含金量与联合研发、代理集中度，以及对联合申请人内部集团归属与外部合作方识别。"
+    else:
+        methodology = "结合发明含金量与联合研发、代理集中度，以及专利法律状态与申请授权趋势统计。"
+
+    summary_kpis: Dict[str, Any] = {
+        "granted_total": 35,
+        "invention_grant_count": 20,
+        "invention_grant_share_pct": "57.1%",
+        "joint_app_ratio_pct": "10.0%",
+        "top_agency": "示例知识产权代理有限公司(60.0%)",
+    }
+    if deep_probe_enabled:
+        summary_kpis["probed_counterparties"] = 3 if extended_enabled else 1
+        summary_kpis["affiliate_counterparties"] = 1
+    if extended_enabled:
+        summary_kpis["pledge_transfer_alerts"] = 2
+
     return {
         "mode": "enterprise",
         "dry_run": True,
-        "summary_kpis": {
-            "granted_total": 35,
-            "invention_grant_count": 20,
-            "invention_grant_share_pct": "57.1%",
-            "joint_app_ratio_pct": "10.0%",
-            "top_agency": "示例知识产权代理有限公司(60.0%)",
-            "probed_counterparties": 3,
-            "affiliate_counterparties": 1,
-            "pledge_transfer_alerts": 2,
-        },
-        "moat_note": "【样例演练】发明授权占有效/授权存量结构比 57.1%（严格分列发明申请与发明授权，不直接相除计算授权通过率）。",
+        "deep_probe_enabled": bool(deep_probe_enabled),
+        "extended_enabled": bool(extended_enabled),
+        "summary_kpis": summary_kpis,
+        "moat_note": "发明授权占有效/授权存量结构比 57.1%（严格分列发明申请与发明授权，不直接相除计算授权通过率）。",
         "ownership_breakdown": {
             "sole_count": 9,
             "joint_count": 1,
@@ -107,33 +166,10 @@ def _dry_run_patent_forensics(subject_name: str) -> Dict[str, Any]:
             {"agency": "示例知识产权代理有限公司", "count": 6, "share_pct": "60.0%"},
             {"agency": "示例华南专利代理事务所", "count": 3, "share_pct": "30.0%"},
         ],
-        "lifecycle_risks": [
-            {"category": "专利质押融资", "count": 1, "detail": "核心授权专利存在质权担保登记，并购/授权前需核查主债权履约状态"},
-            {"category": "专利权属转让", "count": 1, "detail": "存在向内部子公司权属转移记录，需确认权属链完整性"},
-            {"category": "驳回或未缴年费失效", "count": 1, "detail": "样本含已驳回/未缴年费终止线索，核查是否为非核心边缘方案"},
-        ],
-        "counterparty_matrix": [
-            {
-                "name": f"{subject_name[:6]}精密控制子公司（样例）",
-                "ip_role": "联合申请人 / 转让交易方",
-                "count": 2,
-                "oper_status": "存续",
-                "affiliation": "内部关联方/集团实体",
-                "evidence_chain": "【样例演练】直接控股子公司（100%持股）",
-                "is_affiliate": True,
-            },
-            {
-                "name": "示例商业银行科技支行",
-                "ip_role": "专利质权/出质方",
-                "count": 1,
-                "oper_status": "存续",
-                "affiliation": "外部第三方主体",
-                "evidence_chain": "未发现1–4级共同股权、实控人或高管交叉",
-                "is_affiliate": False,
-            },
-        ],
+        "lifecycle_risks": lifecycle_risks,
+        "counterparty_matrix": counterparty_matrix,
         "probe_errors": [],
-        "methodology": "【样例演练】结合发明含金量与联合研发、代理集中度、质押失效核查，以及对共研、受让与质权人内部集团归属与外部商业化区分。",
+        "methodology": methodology,
     }
 
 
@@ -257,27 +293,32 @@ def build_patent_forensics(
     *,
     probe_result: Optional[Mapping[str, Any]] = None,
     dry_run: bool = False,
+    deep_probe_enabled: Optional[bool] = None,
+    extended_enabled: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """Compute invention quality, topic landscape, ownership, agency concentration & counterparty matrix."""
     core = payload_or_model.get("core_analysis") if "core_analysis" in payload_or_model else payload_or_model
     core = core if isinstance(core, Mapping) else {}
     subj = payload_or_model.get("subject") if isinstance(payload_or_model.get("subject"), Mapping) else {}
+    ds_en = ((payload_or_model.get("data_source") or {}).get("enabled_modules") or {}) if isinstance(payload_or_model.get("data_source"), Mapping) else {}
     mode = str(subj.get("mode") or payload_or_model.get("mode") or "enterprise")
     subject_name = _s(payload_or_model.get("subject_name") or subj.get("enterprise") or subj.get("match_raw"), "目标企业")
+    deep_on = bool(ds_en.get("deep_probe_enabled", True)) if deep_probe_enabled is None else bool(deep_probe_enabled)
+    ext_on = bool(ds_en.get("extended_enabled", True)) if extended_enabled is None else bool(extended_enabled)
 
     if mode == "topic_landscape":
         return _build_topic_landscape_forensics(core, subject_name, dry_run=dry_run)
 
     if dry_run:
-        return _dry_run_patent_forensics(subject_name)
+        return _dry_run_patent_forensics(subject_name, deep_probe_enabled=deep_on, extended_enabled=ext_on)
 
     type_stat = [r for r in (core.get("type_stat") or []) if isinstance(r, Mapping)]
     status_stat = [r for r in (core.get("status_stat") or []) if isinstance(r, Mapping)]
     search_records = [r for r in (core.get("search_records") or []) if isinstance(r, Mapping)]
-    pledge_records = [r for r in (core.get("pledge_records") or []) if isinstance(r, Mapping)]
-    fee_records = [r for r in (core.get("fee_records") or []) if isinstance(r, Mapping)]
-    transfer_records = [r for r in (core.get("transfer_records") or []) if isinstance(r, Mapping)]
-    rejection_records = [r for r in (core.get("rejection_records") or []) if isinstance(r, Mapping)]
+    pledge_records = [r for r in (core.get("pledge_records") or []) if isinstance(r, Mapping)] if ext_on else []
+    fee_records = [r for r in (core.get("fee_records") or []) if isinstance(r, Mapping)] if ext_on else []
+    transfer_records = [r for r in (core.get("transfer_records") or []) if isinstance(r, Mapping)] if ext_on else []
+    rejection_records = [r for r in (core.get("rejection_records") or []) if isinstance(r, Mapping)] if ext_on else []
 
     # 1. Patent quality within granted stock ONLY
     type_counts: Dict[str, int] = {}
@@ -334,7 +375,7 @@ def build_patent_forensics(
             terminated_cnt += cnt
 
     lifecycle_risks: List[Dict[str, Any]] = []
-    if pledge_records:
+    if ext_on and pledge_records:
         try:
             from risk_time_split import split_patent_pledge_by_recency
             pl_sp = split_patent_pledge_by_recency(pledge_records)
@@ -346,7 +387,7 @@ def build_patent_forensics(
         except Exception:
             pl_detail = f"采集到 {len(pledge_records)} 条专利质押记录，需排查质权担保是否影响许可或并购交割"
         lifecycle_risks.append({"category": "专利质押登记（时效分层）", "count": len(pledge_records), "detail": pl_detail})
-    if fee_records:
+    if ext_on and fee_records:
         overdue_n = sum(1 for r in fee_records if _i(r.get("patentPaidRemainDateNum")) is not None and (_i(r.get("patentPaidRemainDateNum")) or 0) < 0)
         urgent90_n = sum(1 for r in fee_records if _i(r.get("patentPaidRemainDateNum")) is not None and 0 <= (_i(r.get("patentPaidRemainDateNum")) or 0) <= 90)
         lifecycle_risks.append({
@@ -354,40 +395,58 @@ def build_patent_forensics(
             "count": len(fee_records),
             "detail": f"采集年费队列 {len(fee_records)} 条，其中已逾期/宽限期（<0天）{overdue_n} 条、90天内紧急续费 {urgent90_n} 条，建议优先核验高价值发明授权续缴状态",
         })
-    if transfer_records:
-        lifecycle_risks.append({"category": "专利权属转让", "count": len(transfer_records), "detail": f"采集到 {len(transfer_records)} 条专利转让记录，需结合下表区分集团内部划转或外部受让/转让"})
-    if rejection_records or terminated_cnt > 0:
+    if ext_on and transfer_records:
+        tr_tail = "，需结合下表区分集团内部划转或外部受让/转让" if deep_on else "，建议逐件核对专利权转移登记与受让主体"
+        lifecycle_risks.append({"category": "专利权属转让", "count": len(transfer_records), "detail": f"采集到 {len(transfer_records)} 条专利转让记录{tr_tail}"})
+    if ext_on and (rejection_records or terminated_cnt > 0):
         lifecycle_risks.append({"category": "驳回复审与失效终止", "count": len(rejection_records) or terminated_cnt, "detail": f"采集驳回复审记录 {len(rejection_records)} 条 / 累计终止失效状态 {terminated_cnt} 件，建议结合代理机构分布与复审期限核查核心技术保护"})
 
-    # 4. Classified Counterparty Matrix
+    # 4. Classified Counterparty Matrix (only when deep_probe_enabled)
     probe_result = probe_result or {}
-    cp_matrix = list(probe_result.get("classified_counterparties") or [])
-    if not cp_matrix:
-        for raw_cp in extract_ip_counterparties(subject_name, search_records, transfer_records, pledge_records)[:10]:
-            cp_matrix.append({
-                "name": raw_cp["name"],
-                "ip_role": raw_cp["role"],
-                "count": raw_cp["count"],
-                "oper_status": "-",
-                "affiliation": "待工商穿透核验",
-                "evidence_chain": "未开启或未完成关联主体穿透",
-                "is_affiliate": False,
-            })
+    cp_matrix: List[Dict[str, Any]] = []
+    if deep_on:
+        cp_matrix = list(probe_result.get("classified_counterparties") or [])
+        if not cp_matrix:
+            for raw_cp in extract_ip_counterparties(subject_name, search_records, transfer_records, pledge_records)[:10]:
+                cp_matrix.append({
+                    "name": raw_cp["name"],
+                    "ip_role": raw_cp["role"],
+                    "count": raw_cp["count"],
+                    "oper_status": "-",
+                    "affiliation": "待工商穿透核验",
+                    "evidence_chain": "未完成关联主体穿透",
+                    "is_affiliate": False,
+                })
 
     aff_cnt = sum(1 for r in cp_matrix if r.get("is_affiliate"))
+    summary_kpis: Dict[str, Any] = {
+        "granted_total": granted_stock,
+        "invention_grant_count": inv_grant,
+        "invention_grant_share_pct": grant_share_pct,
+        "joint_app_ratio_pct": joint_ratio,
+        "top_agency": top_agency_lbl,
+    }
+    if deep_on:
+        summary_kpis["probed_counterparties"] = int(probe_result.get("probed_count") or 0)
+        summary_kpis["affiliate_counterparties"] = aff_cnt
+    if ext_on:
+        summary_kpis["pledge_transfer_alerts"] = len(pledge_records) + len(transfer_records) + len(rejection_records)
+
+    if deep_on and ext_on:
+        methodology = "结合发明授权结构占比（严守申请与授权分列口径）、共同申请与代理集中度、质押转让驳回画像，以及对专利交易与共研方内部关联属性识别。"
+    elif ext_on:
+        methodology = "结合发明授权结构占比（严守申请与授权分列口径）、共同申请与代理集中度，以及专利质押、年费、转让与驳回记录核查。"
+    elif deep_on:
+        methodology = "结合发明授权结构占比（严守申请与授权分列口径）、共同申请与代理集中度，以及对联合申请人内部关联属性识别。"
+    else:
+        methodology = "结合发明授权结构占比（严守申请与授权分列口径）、共同申请与代理集中度，以及专利法律状态与申请授权趋势统计。"
+
     return {
         "mode": "enterprise",
         "dry_run": False,
-        "summary_kpis": {
-            "granted_total": granted_stock,
-            "invention_grant_count": inv_grant,
-            "invention_grant_share_pct": grant_share_pct,
-            "joint_app_ratio_pct": joint_ratio,
-            "top_agency": top_agency_lbl,
-            "probed_counterparties": int(probe_result.get("probed_count") or 0),
-            "affiliate_counterparties": aff_cnt,
-            "pledge_transfer_alerts": len(pledge_records) + len(transfer_records) + len(rejection_records),
-        },
+        "deep_probe_enabled": bool(deep_on),
+        "extended_enabled": bool(ext_on),
+        "summary_kpis": summary_kpis,
         "moat_note": moat_note,
         "ownership_breakdown": {
             "sole_count": sole_cnt,
@@ -398,6 +457,6 @@ def build_patent_forensics(
         "agency_concentration": agency_rows,
         "lifecycle_risks": lifecycle_risks,
         "counterparty_matrix": cp_matrix,
-        "probe_errors": list(probe_result.get("errors") or []),
-        "methodology": "结合发明授权结构占比（严守申请与授权分列口径）、共同申请与代理集中度、质押转让驳回画像，以及对专利交易与共研方内部关联属性识别。",
+        "probe_errors": list(probe_result.get("errors") or []) if deep_on else [],
+        "methodology": methodology,
     }

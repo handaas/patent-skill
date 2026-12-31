@@ -297,8 +297,38 @@ def _render_common_top_sections(payload: Mapping[str, Any], tag_label: str) -> s
     return exec_html + cal_html + issues_html + dual_html
 
 
-def _render_glossary_section(mode: str, subject_name: str, gen_date: str) -> str:
-    items = _SCENARIO_GLOSSARY.get(mode, _SCENARIO_GLOSSARY["ip_audit"])
+def _resolve_patent_switches(payload: Optional[Mapping[str, Any]]) -> Tuple[bool, bool]:
+    if not isinstance(payload, Mapping):
+        return True, True
+    ds_en = ((payload.get("data_source") or {}).get("enabled_modules") or {}) if isinstance(payload.get("data_source"), Mapping) else {}
+    pf = ((payload.get("core_analysis") or {}).get("patent_forensics") or {}) if isinstance(payload.get("core_analysis"), Mapping) else {}
+    deep_on = bool(pf.get("deep_probe_enabled") if "deep_probe_enabled" in pf else ds_en.get("deep_probe_enabled", True))
+    ext_on = bool(pf.get("extended_enabled") if "extended_enabled" in pf else ds_en.get("extended_enabled", True))
+    return deep_on, ext_on
+
+
+def _get_scenario_glossary(mode: str, payload: Optional[Mapping[str, Any]] = None) -> List[Tuple[str, str]]:
+    items = list(_SCENARIO_GLOSSARY.get(mode, _SCENARIO_GLOSSARY["ip_audit"]))
+    deep_on, ext_on = _resolve_patent_switches(payload)
+    if mode == "enterprise":
+        out: List[Tuple[str, str]] = []
+        for t, d in items:
+            if not ext_on and t == "年费滞纳宽限期与复审倒计时":
+                continue
+            if t == "权属关联与代理集中度":
+                if not deep_on:
+                    out.append(("专利代理集中度", "量化各专利代理机构承接样本专利的集中度，便于识别核心委托渠道与日常管理规范度。"))
+                    continue
+                if not ext_on:
+                    out.append(("权属关联与代理集中度", "通过核查联合申请人工商股权关系区分集团内部产业协同与外部合作研发，并量化专利代理机构承接集中度。"))
+                    continue
+            out.append((t, d))
+        return out
+    return items
+
+
+def _render_glossary_section(mode: str, subject_name: str, gen_date: str, payload: Optional[Mapping[str, Any]] = None) -> str:
+    items = _get_scenario_glossary(mode, payload)
     gloss_html = "".join(
         f'<div class="bv-gloss-item"><div class="bv-gloss-term">{_esc(t)}</div><div class="bv-gloss-def">{_esc(d)}</div></div>'
         for t, d in items
@@ -607,13 +637,21 @@ def render_ip_audit_html(payload: Mapping[str, Any]) -> str:
         if len(tr_display) > 20 else ""
     )
 
-    cp_matrix = list(ta.get("counterparty_matrix") or [])
+    deep_on, _ = _resolve_patent_switches(payload)
+    cp_matrix = list(ta.get("counterparty_matrix") or []) if deep_on else []
     cp_trs = "".join(
         f'<tr><td><strong>{_esc(c.get("name"))}</strong></td><td>{_esc(c.get("ip_role"))}</td><td>{c.get("count", 0)}</td>'
         f'<td>{_esc(c.get("oper_status"))}</td><td><span class="badge {"badge-green" if c.get("is_affiliate") else "badge-amber"}">{_esc(c.get("affiliation"))}</span></td>'
         f'<td>{_esc(c.get("evidence_chain"))}</td></tr>'
         for c in cp_matrix[:12]
-    ) or '<tr class="empty-row"><td colspan="6" style="color:#64748b;">本次未开展对手方工商股权核验或无外部对手方记录。</td></tr>'
+    ) or '<tr class="empty-row"><td colspan="6" style="color:#64748b;">当前样本未检出需核验的外部交易对手方记录。</td></tr>'
+    cp_block_html = (
+        '<div class="tbl-wrap" style="margin-bottom:14px;"><div class="panel-title"><span>高频交易/质押对手方工商四级股权核验证据链</span></div><table>'
+        '<thead><tr><th>对手主体名称</th><th>角色</th><th>频次</th><th>工商状态</th><th>关联归属定性</th><th>股权/实控人/高管证据链</th></tr></thead>'
+        f'<tbody>{cp_trs}</tbody></table></div>'
+        if deep_on
+        else ""
+    )
 
     from_trs = "".join(
         f'<tr><td>{i}</td><td><strong>{_esc(x["name"])}</strong></td><td>{x["count"]}</td><td>{_esc(x["share_pct"])}</td><td><span class="badge">{_esc(x["nature"])}</span></td></tr>'
@@ -639,9 +677,7 @@ def render_ip_audit_html(payload: Mapping[str, Any]) -> str:
         '<div class="tbl-wrap"><div class="panel-title"><span>转出/共同受让去向 TOP8</span></div><table><thead><tr><th>#</th><th>受让方名称</th><th>件数</th><th>占比</th><th>关联属性</th></tr></thead>'
         f'<tbody>{to_trs}</tbody></table></div>'
         '</div>'
-        '<div class="tbl-wrap" style="margin-bottom:14px;"><div class="panel-title"><span>高频交易/质押对手方工商四级股权核验证据链</span></div><table>'
-        '<thead><tr><th>对手主体名称</th><th>角色</th><th>频次</th><th>工商状态</th><th>关联归属定性</th><th>股权/实控人/高管证据链</th></tr></thead>'
-        f'<tbody>{cp_trs}</tbody></table></div>'
+        f'{cp_block_html}'
         '<div class="filter-bar">'
         f'<div class="fgroup"><label>流转方向</label><select id="fTrDir" onchange="filterTableRows(\'fTrKw\',\'trBody\',\'fTrDir\',1,\'fTrRel\',2)"><option value="">全部方向</option>{_options_html(tr_dirs_opt)}</select></div>'
         f'<div class="fgroup"><label>内外部属性</label><select id="fTrRel" onchange="filterTableRows(\'fTrKw\',\'trBody\',\'fTrDir\',1,\'fTrRel\',2)"><option value="">全部属性</option>{_options_html(tr_rel_opt)}</select></div>'
@@ -712,7 +748,7 @@ def render_ip_audit_html(payload: Mapping[str, Any]) -> str:
         f'<tbody>{pl_trs}</tbody></table></div></section>'
     )
 
-    body = top_html + kpi_html + sec_fee + sec_transfer + sec_rej + sec_pledge + _render_glossary_section("ip_audit", ent, gen_date)
+    body = top_html + kpi_html + sec_fee + sec_transfer + sec_rej + sec_pledge + _render_glossary_section("ip_audit", ent, gen_date, payload)
     nav_links = [
         ("#v2-exec", "核心决策研判"),
         ("#v2-caliber", "口径与边界"),
@@ -941,7 +977,7 @@ def render_compare_html(payload: Mapping[str, Any]) -> str:
         '</section>'
     )
 
-    body = top_html + kpi_html + sec_matrix + sec_trend + sec_route + sec_samples + _render_glossary_section("compare", short_label, gen_date)
+    body = top_html + kpi_html + sec_matrix + sec_trend + sec_route + sec_samples + _render_glossary_section("compare", short_label, gen_date, payload)
     nav_links = [
         ("#v2-exec", "核心研判"),
         ("#v2-caliber", "口径与边界"),
@@ -1179,7 +1215,7 @@ def _xl_append_caliber_sheet(wb: openpyxl.Workbook, payload: Mapping[str, Any], 
         wrap_cols={2, 3},
     )
     ws.cell(r, 1, "二、术语与指标口径").font = _SEC_FONT
-    gloss_rows = [[_xl_patent_copy(t), _xl_patent_copy(d), "口径说明"] for t, d in _SCENARIO_GLOSSARY.get(mode, _SCENARIO_GLOSSARY["ip_audit"])]
+    gloss_rows = [[_xl_patent_copy(t), _xl_patent_copy(d), "口径说明"] for t, d in _get_scenario_glossary(mode, payload)]
     _xl_table(ws, r + 1, ["专业术语", "定义与业务含义", "适用范围"], gloss_rows, [26, 68, 22], wrap_cols={2})
     ws.freeze_panes = "A5"
 
@@ -1225,12 +1261,16 @@ def build_ip_audit_workbook(payload: Mapping[str, Any], output_path: pathlib.Pat
     ws2.freeze_panes = "A5"
 
     # Sheet 3: 专利转让流向与交易对手
+    deep_on, _ = _resolve_patent_switches(payload)
     ws3 = wb.create_sheet("专利转让流向与交易对手")
     r3 = _xl_banner(ws3, 7, f"{ent} · 专利权属转让流向与内外部交易台账", f"累计转让 {ta.get('total_upstream', 0):,} 件，近样本 {ta.get('sample_count', 0)} 件（集团内部约 {ta.get('internal_share_pct', 0):.1f}%｜外部约 {ta.get('external_share_pct', 0):.1f}%）")
-    ws3.cell(r3, 1, "一、交易对手方及股权关联").font = _SEC_FONT
-    cp_rows = [[c.get("name"), c.get("ip_role"), c.get("count"), c.get("oper_status"), c.get("affiliation"), c.get("evidence_chain"), "-"] for c in (ta.get("counterparty_matrix") or [])]
-    r3 = _xl_table(ws3, r3 + 1, ["对手主体名称", "专利角色", "频次", "工商状态", "关联定性", "股权/高管证据链", "备注"], cp_rows, [30, 18, 10, 12, 20, 42, 10], wrap_cols={1, 6}, center_cols={3, 4, 5})
-    ws3.cell(r3, 1, "二、近期专利权属转让逐件明细").font = _SEC_FONT
+    if deep_on:
+        ws3.cell(r3, 1, "一、交易对手方及股权关联").font = _SEC_FONT
+        cp_rows = [[c.get("name"), c.get("ip_role"), c.get("count"), c.get("oper_status"), c.get("affiliation"), c.get("evidence_chain"), "-"] for c in (ta.get("counterparty_matrix") or [])]
+        r3 = _xl_table(ws3, r3 + 1, ["对手主体名称", "专利角色", "频次", "工商状态", "关联定性", "股权/高管证据链", "备注"], cp_rows, [30, 18, 10, 12, 20, 42, 10], wrap_cols={1, 6}, center_cols={3, 4, 5})
+        ws3.cell(r3, 1, "二、近期专利权属转让逐件明细").font = _SEC_FONT
+    else:
+        ws3.cell(r3, 1, "一、近期专利权属转让逐件明细").font = _SEC_FONT
     tr_rows = [[x.get("转让日期"), x.get("流转方向"), x.get("交易属性"), x.get("专利名称"), x.get("申请号"), x.get("转出方"), x.get("受让方")] for x in (ta.get("records") or [])]
     _xl_table(ws3, r3 + 1, ["转让日期", "流转方向", "交易属性", "专利名称", "申请号", "转出方", "受让方"], tr_rows, [13, 18, 16, 32, 20, 28, 28], wrap_cols={4, 6, 7}, center_cols={1, 2, 3, 5})
     ws3.freeze_panes = "A5"
@@ -1607,11 +1647,16 @@ def _d_add_figure(doc: docx.Document, title: str, png_bytes: bytes) -> None:
 
 def _d_append_clean_appendix(doc: docx.Document, payload: Mapping[str, Any], mode: str) -> None:
     """Append clean institutional bottom appendix (ONLY 口径与边界 + 指标口径与专业术语注释)."""
+    _, ext_on = _resolve_patent_switches(payload)
     cal = _extract_caliber(payload)
     cal_raw = payload.get("caliber") or {}
     attn_txt = sanitize_scope_copy(cal_raw.get("limit") or cal["attention_text"])
     if not attn_txt or attn_txt.strip() in ("-", "—", "无", "暂无"):
-        attn_txt = "公开专利检索与统计记录用于前期研判与 FTO 初筛，正式法律意见及缴费核对请结合官方登记簿与独立权利要求书复核。"
+        attn_txt = (
+            "公开专利检索与统计记录用于前期研判与 FTO 初筛，正式法律意见及缴费核对请结合官方登记簿与独立权利要求书复核。"
+            if (mode != "enterprise" or ext_on)
+            else "公开专利检索与统计记录用于前期研判与 FTO 初筛，正式法律意见请结合官方登记簿与独立权利要求书复核。"
+        )
     _d_heading(doc, "附录一：口径与边界", "明确本次分析的数据范围、公开参考依据及阅读与使用边界")
     _d_table(
         doc,
@@ -1627,7 +1672,7 @@ def _d_append_clean_appendix(doc: docx.Document, payload: Mapping[str, Any], mod
     _d_table(
         doc,
         ["专业术语", "定义与业务含义"],
-        [[t, d] for t, d in _SCENARIO_GLOSSARY.get(mode, _SCENARIO_GLOSSARY["enterprise"])],
+        [[t, d] for t, d in _get_scenario_glossary(mode, payload)],
         [4.2, 13.0],
     )
 
@@ -1708,6 +1753,7 @@ def build_patent_enterprise_docx(
     target = str(subj.get("enterprise") or subj.get("match_raw") or "目标企业")
     model = core.get("patent_fto") or build_patent_fto_model(payload, dry_run=bool(ds.get("dry_run")))
     forensics = core.get("patent_forensics") or build_patent_forensics(payload, dry_run=bool(ds.get("dry_run")))
+    deep_on, ext_on = _resolve_patent_switches(payload)
     fkpis = forensics.get("summary_kpis") or {}
     own = forensics.get("ownership_breakdown") or {}
 
@@ -1809,10 +1855,14 @@ def build_patent_enterprise_docx(
         _d_table(doc, ["IPC 核心小类", "技术领域解读", "样本件数", "样本占比"], ipc_rows, [3.0, 7.6, 3.2, 3.4])
     else:
         combined_for_cluster = (
-            list(model.get("fee_records") or [])
-            + list(model.get("transfer_records") or [])
-            + list(model.get("rejection_records") or [])
-            + list(model.get("search_records") or [])
+            (
+                list(model.get("fee_records") or [])
+                + list(model.get("transfer_records") or [])
+                + list(model.get("rejection_records") or [])
+                + list(model.get("search_records") or [])
+            )
+            if ext_on
+            else list(model.get("search_records") or [])
         )
         clusters = _cluster_patent_themes(combined_for_cluster)
         if clusters:
@@ -1824,7 +1874,10 @@ def build_patent_enterprise_docx(
             )
 
     # Chapter 3: 研发协同、发明人/代理机构集中度与权属交易对手核查
-    _d_heading(doc, "三、研发协同格局、代理机构集中度与权属交易对手核查", "评估独权/联合研发集中度、核心委托代理机构分布及集团内外权属流转特征")
+    if deep_on:
+        _d_heading(doc, "三、研发协同格局、代理机构集中度与权属交易对手核查", "评估独权/联合研发集中度、核心委托代理机构分布及集团内外权属流转特征" if ext_on else "评估独权/联合研发集中度、核心委托代理机构分布及共研方关联归属")
+    else:
+        _d_heading(doc, "三、研发协同格局与代理机构集中度", "评估独权/联合研发集中度与核心委托代理机构分布特征")
     # Check if inventor field exists in search_records
     inv_counter: Counter[str] = Counter()
     for r in (model.get("search_records") or []):
@@ -1834,13 +1887,28 @@ def build_patent_enterprise_docx(
                 nm = part.strip()
                 if nm:
                     inv_counter[nm] += 1
+    agency_note = (
+        "高集中度反映 IP 代理管理规范化，需同步考核答辩驳回质量"
+        if ext_on
+        else "高集中度反映 IP 代理管理规范化，便于评估核心委托服务渠道"
+    )
+    if deep_on:
+        inv_fallback = "公开摘要记录未单列发明人字段，以下以集团关联研发主体协同度替代呈现"
+        inv_note = (
+            f"已核查权属/流转交易对手 {fkpis.get('probed_counterparties', 0)} 家，其中集团内部关联实体 {fkpis.get('affiliate_counterparties', 0)} 家"
+            if ext_on
+            else f"已核查联合申请相对方 {fkpis.get('probed_counterparties', 0)} 家，其中集团内部关联实体 {fkpis.get('affiliate_counterparties', 0)} 家"
+        )
+    else:
+        inv_fallback = "公开摘要记录未单列发明人字段，研发主体特征以申请人构成与代理机构分布呈现"
+        inv_note = "基于公开专利检索样本的申请人与代理机构字段统计"
     rd_rows = [
         ["权属研发模式（独权 vs 联合研发）", f"独权 {own.get('sole_count', 0)} 件 / 共研 {own.get('joint_count', 0)} 件（共研比 {own.get('joint_ratio_pct', '-')}）", f"主要联合主体：{own.get('top_co_applicants', '-')}"],
-        ["主导合作专利代理机构", str(fkpis.get("top_agency") or "-"), "高集中度反映 IP 代理管理规范化，需同步考核答辩驳回质量"],
+        ["主导合作专利代理机构", str(fkpis.get("top_agency") or "-"), agency_note],
         [
             "发明人 / 研发团队集中度",
-            "；".join(f"{nm}({cnt}件)" for nm, cnt in inv_counter.most_common(5)) if inv_counter else "公开摘要记录未单列发明人字段，以下以集团关联研发主体协同度替代呈现",
-            f"已核查权属/流转交易对手 {fkpis.get('probed_counterparties', 0)} 家，其中集团内部关联实体 {fkpis.get('affiliate_counterparties', 0)} 家",
+            "；".join(f"{nm}({cnt}件)" for nm, cnt in inv_counter.most_common(5)) if inv_counter else inv_fallback,
+            inv_note,
         ],
     ]
     _d_table(doc, ["研发与 IP 治理维度", "量化结构特征", "业务核查要点"], rd_rows, [4.2, 6.2, 6.8])
@@ -1854,25 +1922,28 @@ def build_patent_enterprise_docx(
             [10.0, 3.6, 3.6],
         )
 
-    cp_list = list(forensics.get("counterparty_matrix") or [])
+    cp_list = list(forensics.get("counterparty_matrix") or []) if deep_on else []
     if cp_list:
         _d_table(
             doc,
-            ["关联研发/受让/质权对手方", "专利角色", "频次", "关联归属定性", "股权与工商证据链"],
+            ["关联研发/受让/质权对手方" if ext_on else "共同申请对手方", "专利角色", "频次", "关联归属定性", "股权与工商证据链"],
             [[c.get("name"), c.get("ip_role"), c.get("count"), c.get("affiliation"), c.get("evidence_chain")] for c in cp_list[:10]],
             [4.2, 2.5, 1.3, 3.2, 6.0],
         )
 
     # Chapter 4: 专利法律状态、效期年费与质押登记与变更记录
-    _d_heading(doc, "四、专利法律状态、年费及质押登记", "核对年费与复审期限，并按登记记录逐件核验质押登记当前状态")
-    dual = payload.get("risk_dual_track") or {}
-    if isinstance(dual, Mapping) and (dual.get("current_items") or dual.get("historical_items")):
-        _d_callout(doc, "按记录日期核查风险", f"切分日期：{dual.get('cutoff_date', '-')} ｜ {dual.get('verdict', '-')}", fill_hex="FEF2F2" if "高" in str(dual.get("verdict")) else _D_LIGHT, border_hex="B91C1C" if "高" in str(dual.get("verdict")) else _D_NAVY)
-        r_rows = (
-            [["当前存续 / 紧急窗口", x.get("category"), x.get("label")] for x in (dual.get("current_items") or [])]
-            + [["历史 / 已结归档", x.get("category"), x.get("label")] for x in (dual.get("historical_items") or [])]
-        )
-        _d_table(doc, ["时效分层", "风险维度", "量化事实与处置建议"], r_rows, [3.2, 4.2, 9.8])
+    if ext_on:
+        _d_heading(doc, "四、专利法律状态、年费及质押登记", "核对年费与复审期限，并按登记记录逐件核验质押登记当前状态")
+        dual = payload.get("risk_dual_track") or {}
+        if isinstance(dual, Mapping) and (dual.get("current_items") or dual.get("historical_items")):
+            _d_callout(doc, "按记录日期核查风险", f"切分日期：{dual.get('cutoff_date', '-')} ｜ {dual.get('verdict', '-')}", fill_hex="FEF2F2" if "高" in str(dual.get("verdict")) else _D_LIGHT, border_hex="B91C1C" if "高" in str(dual.get("verdict")) else _D_NAVY)
+            r_rows = (
+                [["当前存续 / 紧急窗口", x.get("category"), x.get("label")] for x in (dual.get("current_items") or [])]
+                + [["历史 / 已结归档", x.get("category"), x.get("label")] for x in (dual.get("historical_items") or [])]
+            )
+            _d_table(doc, ["时效分层", "风险维度", "量化事实与处置建议"], r_rows, [3.2, 4.2, 9.8])
+    else:
+        _d_heading(doc, "四、专利法律状态与有效性结构", "统计有效、审查中、失效与失败专利构成，评估存量权利维护质量")
 
     val_stat = list(model.get("validity_stat") or [])
     if val_stat:
@@ -1894,7 +1965,7 @@ def build_patent_enterprise_docx(
             [3.2, 3.0, 2.8, 8.2],
         )
 
-    lr_list = list(forensics.get("lifecycle_risks") or [])
+    lr_list = list(forensics.get("lifecycle_risks") or []) if ext_on else []
     if lr_list:
         _d_table(
             doc,
@@ -1904,11 +1975,15 @@ def build_patent_enterprise_docx(
         )
 
     # Chapter 5: 高价值核心专利样本清单
-    _d_heading(doc, "五、高价值核心专利样本与重点在权清单", "优先遴选有效发明授权、核心技术转移及重点预警队列中的高价值专利样本")
+    _d_heading(
+        doc,
+        "五、高价值核心专利样本与重点在权清单",
+        "优先遴选有效发明授权、核心技术转移及重点预警队列中的高价值专利样本" if ext_on else "优先遴选公开检索样本中的有效发明授权与代表性专利清单",
+    )
     core_samples: List[List[str]] = []
     seen_app: set[str] = set()
     # 1) Prioritize active granted invention patents from fee_records (richest technical names & CN grant numbers)
-    for r in (model.get("fee_records") or []):
+    for r in (model.get("fee_records") or [] if ext_on else []):
         if "发明授权" not in str(r.get("patentType") or ""):
             continue
         app_no = str(r.get("patentApplicationNum") or "-")
@@ -1928,7 +2003,7 @@ def build_patent_enterprise_docx(
         if len(core_samples) >= 8:
             break
     # 2) Add granted inventions from transfer_records
-    for r in (model.get("transfer_records") or []):
+    for r in (model.get("transfer_records") or [] if ext_on else []):
         if "发明授权" not in str(r.get("patentType") or ""):
             continue
         app_no = str(r.get("patentApplicationNum") or "-")
@@ -2334,12 +2409,15 @@ def build_patent_scenario_docx(
         for key, title, _, _ in figs[fee_chart_count:]:
             if key in png_map:
                 _d_add_figure(doc, title, png_map[key])
-        _d_table(
-            doc,
-            ["高频对手方名称", "角色", "频次", "关联定性", "工商证据链"],
-            [[c.get("name"), c.get("ip_role"), c.get("count"), c.get("affiliation"), c.get("evidence_chain")] for c in (ta.get("counterparty_matrix") or [])[:10]],
-            [4.2, 2.5, 1.4, 3.1, 6.0],
-        )
+        deep_on_ia, _ = _resolve_patent_switches(payload)
+        cp_ia = list(ta.get("counterparty_matrix") or []) if deep_on_ia else []
+        if deep_on_ia and cp_ia:
+            _d_table(
+                doc,
+                ["高频对手方名称", "角色", "频次", "关联定性", "工商证据链"],
+                [[c.get("name"), c.get("ip_role"), c.get("count"), c.get("affiliation"), c.get("evidence_chain")] for c in cp_ia[:10]],
+                [4.2, 2.5, 1.4, 3.1, 6.0],
+            )
         _d_table(
             doc,
             ["驳回代理机构 TOP8", "样本驳回件数", "样本占比"],
@@ -2493,7 +2571,7 @@ def render_patent_scenario_brief_md(payload: Mapping[str, Any]) -> str:
         lines.append(f"- **{it.get('问题类型', '-')}**：{highlight_conclusion_markdown(it.get('发现情况', '-'))} → 处理方式：{highlight_conclusion_markdown(it.get('处理方式', '-'))}")
 
     lines.extend(["", "## 八、指标口径与专业术语注释", ""])
-    for term, defn in _SCENARIO_GLOSSARY.get(mode, _SCENARIO_GLOSSARY["ip_audit"]):
+    for term, defn in _get_scenario_glossary(mode, payload):
         lines.append(f"- **{term}**：{defn}")
     lines.extend([
         "",

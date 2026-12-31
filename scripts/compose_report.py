@@ -928,7 +928,13 @@ def build_abstract(subject: Mapping[str, Any], core: Mapping[str, Any], metrics:
 # Dry-run sample
 # --------------------------------------------------------------------------- #
 
-def build_dry_run_payload(raw: str, keyword_type: str) -> Dict[str, Any]:
+def build_dry_run_payload(
+    raw: str,
+    keyword_type: str,
+    *,
+    include_extended: bool = True,
+    deep_probe: bool = True,
+) -> Dict[str, Any]:
     try:
         sample = load_json_file(SAMPLE_PATH)
     except Exception:
@@ -936,10 +942,22 @@ def build_dry_run_payload(raw: str, keyword_type: str) -> Dict[str, Any]:
     sample = sample if isinstance(sample, dict) else {}
     subject = sample.get("subject") or {"enterprise": raw, "matchKeyword": raw, "keywordType": keyword_type, "match_raw": raw}
     subject = {**subject, "match_raw": raw, "keywordType": keyword_type}
-    core = sample.get("core_analysis") or {}
+    core = copy.deepcopy(sample.get("core_analysis") or {})
+    if not include_extended:
+        for ckey in ("pledge_records", "fee_records", "transfer_records", "rejection_records"):
+            core.pop(ckey, None)
     metrics = sample.get("metrics") or []
     report = apply_content_review(_assemble(subject, core, metrics, dry_run=True))
-    report.setdefault("core_analysis", {})["patent_forensics"] = build_patent_forensics(report, dry_run=True)
+    report.setdefault("data_source", {})["enabled_modules"] = {
+        "deep_probe_enabled": bool(deep_probe),
+        "extended_enabled": bool(include_extended),
+    }
+    report.setdefault("core_analysis", {})["patent_forensics"] = build_patent_forensics(
+        report,
+        dry_run=True,
+        deep_probe_enabled=bool(deep_probe),
+        extended_enabled=bool(include_extended),
+    )
     return synthesize_patent_conclusions(report)
 
 
@@ -1328,13 +1346,13 @@ def build_topic_landscape_dry_run_payload(
 ) -> Dict[str, Any]:
     kw = (topic or "固态电池").strip()
     sample_items = [
-        {"patentName": f"一种高离子电导率硫化物{kw}电解质制备方法（样例）", "patentApplicationNum": "CN202410010001.1", "patentPubNum": "CN118100001B", "patentApplicantName": "示例新能源科技股份有限公司", "patentType": patent_type or "发明授权", "patentApplicationDate": "2024-02-15", "calPatentLegalStatus": "发明专利权授予", "patentAgency": "示例知识产权代理有限公司", "patentIPC": ["H01M10/0562", "H01M10/0525"]},
-        {"patentName": f"基于复合隔膜的{kw}电芯结构与封装工艺（样例）", "patentApplicationNum": "CN202310020002.2", "patentPubNum": "CN117200002A", "patentApplicantName": "示例新能源科技股份有限公司", "patentType": patent_type or "发明申请", "patentApplicationDate": "2023-09-08", "calPatentLegalStatus": "实质审查的生效", "patentAgency": "示例知识产权代理有限公司", "patentIPC": ["H01M10/0565", "H01M50/409"]},
-        {"patentName": f"车规级{kw}模组热管理系统（样例）", "patentApplicationNum": "CN202420030003.3", "patentPubNum": "CN221300003U", "patentApplicantName": "示例汽车研究院有限公司", "patentType": patent_type or "实用新型", "patentApplicationDate": "2024-05-20", "calPatentLegalStatus": "实用新型专利权授予", "patentAgency": "示例专利代理事务所", "patentIPC": ["H01M10/613", "H01M10/655"]},
-        {"patentName": f"早期氧化物{kw}正极界面改性方案（样例）", "patentApplicationNum": "CN202110040004.4", "patentPubNum": "CN113400004A", "patentApplicantName": "示例材料科技有限公司", "patentType": patent_type or "发明申请", "patentApplicationDate": "2021-06-11", "calPatentLegalStatus": "发明专利申请公布后的驳回", "patentAgency": "示例华东代理所", "patentIPC": ["H01M4/36", "H01M10/0562"]},
+        {"patentName": f"一种高离子电导率硫化物{kw}电解质制备方法", "patentApplicationNum": "CN202410010001.1", "patentPubNum": "CN118100001B", "patentApplicantName": "示例新能源科技股份有限公司", "patentType": patent_type or "发明授权", "patentApplicationDate": "2024-02-15", "calPatentLegalStatus": "发明专利权授予", "patentAgency": "示例知识产权代理有限公司", "patentIPC": ["H01M10/0562", "H01M10/0525"]},
+        {"patentName": f"基于复合隔膜的{kw}电芯结构与封装工艺", "patentApplicationNum": "CN202310020002.2", "patentPubNum": "CN117200002A", "patentApplicantName": "示例新能源科技股份有限公司", "patentType": patent_type or "发明申请", "patentApplicationDate": "2023-09-08", "calPatentLegalStatus": "实质审查的生效", "patentAgency": "示例知识产权代理有限公司", "patentIPC": ["H01M10/0565", "H01M50/409"]},
+        {"patentName": f"车规级{kw}模组热管理系统", "patentApplicationNum": "CN202420030003.3", "patentPubNum": "CN221300003U", "patentApplicantName": "示例汽车研究院有限公司", "patentType": patent_type or "实用新型", "patentApplicationDate": "2024-05-20", "calPatentLegalStatus": "实用新型专利权授予", "patentAgency": "示例专利代理事务所", "patentIPC": ["H01M10/613", "H01M10/655"]},
+        {"patentName": f"早期氧化物{kw}正极界面改性方案", "patentApplicationNum": "CN202110040004.4", "patentPubNum": "CN113400004A", "patentApplicantName": "示例材料科技有限公司", "patentType": patent_type or "发明申请", "patentApplicationDate": "2021-06-11", "calPatentLegalStatus": "发明专利申请公布后的驳回", "patentAgency": "示例华东代理所", "patentIPC": ["H01M4/36", "H01M10/0562"]},
     ]
     raw_search = {"total": 1280, "resultList": sample_items}
-    cleaned, aud = clean_patent_payload(raw_search, dataset="技术领域专利检索(样例)", key_fields=("patentApplicationNum", "patentName"), date_fields=("patentApplicationDate",))
+    cleaned, aud = clean_patent_payload(raw_search, dataset="技术领域专利检索", key_fields=("patentApplicationNum", "patentName"), date_fields=("patentApplicationDate",))
     return _assemble_topic_landscape_report(
         topic=kw,
         patent_type=patent_type,
@@ -1517,25 +1535,34 @@ def build_payload(
         )
         if raw_cps:
             probe_res = probe_ip_counterparties(enterprise, raw_cps, max_entities=probe_top)
+    report.setdefault("data_source", {})["enabled_modules"] = {
+        "deep_probe_enabled": bool(deep_probe),
+        "extended_enabled": bool(include_extended),
+    }
     forensics = build_patent_forensics(
-        report, probe_result=probe_res, dry_run=False
+        report,
+        probe_result=probe_res,
+        dry_run=False,
+        deep_probe_enabled=bool(deep_probe),
+        extended_enabled=bool(include_extended),
     )
     forensics["deep_probe_enabled"] = bool(deep_probe)
+    forensics["extended_enabled"] = bool(include_extended)
     report.setdefault("core_analysis", {})["patent_forensics"] = forensics
-    rej_tot = _int(rejection_raw.get("rejectionPatentCount") if isinstance(rejection_raw, Mapping) else None) or len(core.get("rejection_records") or [])
-    term_cnt = sum(
-        (_int(st.get("数量")) or 0)
-        for st in (core.get("status_stat") or [])
-        if any(k in _text(st.get("名称/类型/状态/年份")) for k in ("终止", "失效", "放弃", "驳回", "撤回"))
-    )
-    report["risk_dual_track"] = build_patent_risk_dual_track(
-        pledge_records=core.get("pledge_records") or [],
-        fee_records=core.get("fee_records") or [],
-        rejection_records=core.get("rejection_records") or [],
-        rejection_total=rej_tot,
-        terminated_stat_count=term_cnt,
-    )
-    report.setdefault("data_source", {})["enabled_modules"] = {"deep_probe_enabled": bool(deep_probe)}
+    if include_extended:
+        rej_tot = _int(rejection_raw.get("rejectionPatentCount") if isinstance(rejection_raw, Mapping) else None) or len(core.get("rejection_records") or [])
+        term_cnt = sum(
+            (_int(st.get("数量")) or 0)
+            for st in (core.get("status_stat") or [])
+            if any(k in _text(st.get("名称/类型/状态/年份")) for k in ("终止", "失效", "放弃", "驳回", "撤回"))
+        )
+        report["risk_dual_track"] = build_patent_risk_dual_track(
+            pledge_records=core.get("pledge_records") or [],
+            fee_records=core.get("fee_records") or [],
+            rejection_records=core.get("rejection_records") or [],
+            rejection_total=rej_tot,
+            terminated_stat_count=term_cnt,
+        )
     report["data_source"]["data_hygiene"] = data_hygiene
     if ext_products:
         report.setdefault("data_source", {}).setdefault("products", []).extend(ext_products)
@@ -1647,7 +1674,7 @@ def main() -> None:
             parser.error("--mode ip_audit 模式必须提供 --enterprise")
         ent_name = args.enterprise or "示例新能源科技股份有限公司"
         if args.dry_run:
-            payload = build_ip_audit_dry_run_payload(ent_name)
+            payload = build_ip_audit_dry_run_payload(ent_name, deep_probe=not args.no_deep_probe)
         else:
             payload = build_ip_audit_payload(
                 ent_name,
@@ -1683,13 +1710,14 @@ def main() -> None:
         if not args.enterprise:
             parser.error("请提供 --enterprise（企业分析/ip_audit）、--topic（技术领域）或 --compare（多企对标）")
         if args.dry_run:
-            payload = build_dry_run_payload(args.enterprise, args.keyword_type)
             deep_on = not args.no_deep_probe
-            payload.setdefault("data_source", {})["enabled_modules"] = {"deep_probe_enabled": deep_on}
-            if isinstance(payload.get("core_analysis", {}).get("patent_forensics"), dict):
-                payload["core_analysis"]["patent_forensics"]["deep_probe_enabled"] = deep_on
-                if not deep_on:
-                    payload["core_analysis"]["patent_forensics"]["counterparty_matrix"] = []
+            ext_on = not args.basic_only
+            payload = build_dry_run_payload(
+                args.enterprise,
+                args.keyword_type,
+                include_extended=ext_on,
+                deep_probe=deep_on,
+            )
         else:
             payload = build_payload(
                 args.enterprise,

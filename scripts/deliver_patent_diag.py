@@ -312,6 +312,11 @@ def render_patent_diag_html(payload: Mapping[str, Any]) -> str:
         if "deep_probe_enabled" in forensics
         else ds_enabled.get("deep_probe_enabled", True)
     )
+    ext_on = bool(
+        forensics.get("extended_enabled")
+        if "extended_enabled" in forensics
+        else ds_enabled.get("extended_enabled", True)
+    )
     own = forensics.get("ownership_breakdown") or {}
     ag_rows_html = "".join(
         f'<tr><td>{_esc(a.get("agency"))}</td><td>{a.get("count", 0)} 件</td><td>{_esc(a.get("share_pct"))}</td></tr>'
@@ -325,22 +330,29 @@ def render_patent_diag_html(payload: Mapping[str, Any]) -> str:
             for c in (forensics.get("counterparty_matrix") or [])[:12]
         ) or '<tr><td colspan="5" style="color:#64748b;">样本中暂未发现外部联合申请人、受让人或质权交易方。</td></tr>'
         cp_kpi_card = f'<div style="border:1px solid var(--border);border-radius:8px;padding:10px;"><div style="font-size:11px;color:var(--muted);">专利交易/共研相对方核查</div><div style="font-size:16px;font-weight:700;color:var(--accent);">已探 {fkpis.get("probed_counterparties", 0)} / 关联 {fkpis.get("affiliate_counterparties", 0)}</div><div style="font-size:11px;color:var(--muted);">区分内部集团划转与外部转化</div></div>'
-        cp_table = f'<div style="overflow-x:auto;"><table><thead><tr><th>共研/受让/质权方</th><th>角色</th><th>次数</th><th>关联定性</th><th>穿透证据链</th></tr></thead><tbody>{cp_rows_html}</tbody></table></div>'
+        cp_table = f'<div style="overflow-x:auto;"><table><thead><tr><th>{"共研/受让/质权方" if ext_on else "共同申请方"}</th><th>角色</th><th>次数</th><th>关联定性</th><th>穿透证据链</th></tr></thead><tbody>{cp_rows_html}</tbody></table></div>'
     else:
         cp_kpi_card = ""
         cp_table = ""
-    f_title = (
-        "深度专利排查：发明授权含金量 · 代理机构集中度 · 权属与关联方流转核查"
-        if deep_on
-        else "深度专利排查：发明授权含金量 · 代理机构集中度 · 生命周期风险"
-    )
+    if ext_on:
+        ext_kpi_card = f'<div style="border:1px solid var(--border);border-radius:8px;padding:10px;"><div style="font-size:11px;color:var(--muted);">质押 / 转让 / 驳回信号</div><div style="font-size:16px;font-weight:700;color:#d97706;">{fkpis.get("pledge_transfer_alerts", 0)} 条</div><div style="font-size:11px;color:var(--muted);">核心代理：{_esc(fkpis.get("top_agency", "-"))}</div></div>'
+    else:
+        ext_kpi_card = f'<div style="border:1px solid var(--border);border-radius:8px;padding:10px;"><div style="font-size:11px;color:var(--muted);">主导专利代理机构</div><div style="font-size:16px;font-weight:700;color:var(--navy);">{_esc(fkpis.get("top_agency", "-"))}</div><div style="font-size:11px;color:var(--muted);">基于基础专利检索样本统计</div></div>'
+    if deep_on and ext_on:
+        f_title = "深度专利排查：发明授权含金量 · 代理机构集中度 · 权属与关联方流转核查"
+    elif deep_on:
+        f_title = "深度专利排查：发明授权含金量 · 代理机构集中度 · 共研方关联核查"
+    elif ext_on:
+        f_title = "深度专利排查：发明授权含金量 · 代理机构集中度 · 生命周期风险"
+    else:
+        f_title = "深度专利排查：发明授权含金量 · 代理机构集中度 · 研发独立性"
     forensic_panel_html = f"""
   <section class="card">
     <div class="panel-title">{f_title}</div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:10px;">
       <div style="border:1px solid var(--border);border-radius:8px;padding:10px;"><div style="font-size:11px;color:var(--muted);">发明授权占非申存量比</div><div style="font-size:16px;font-weight:700;color:var(--navy);">{_esc(fkpis.get('invention_grant_share_pct', '-'))}</div><div style="font-size:11px;color:var(--muted);">发明授权 {fkpis.get('invention_grant_count', 0)} / 授权及外观 {fkpis.get('granted_total', 0)}</div></div>
       <div style="border:1px solid var(--border);border-radius:8px;padding:10px;"><div style="font-size:11px;color:var(--muted);">联合研发比例（独权/共研）</div><div style="font-size:16px;font-weight:700;color:var(--navy);">{_esc(own.get('joint_ratio_pct', '-'))}</div><div style="font-size:11px;color:var(--muted);">独权 {own.get('sole_count', 0)} / 共研 {own.get('joint_count', 0)} 件</div></div>
-      <div style="border:1px solid var(--border);border-radius:8px;padding:10px;"><div style="font-size:11px;color:var(--muted);">质押 / 转让 / 驳回信号</div><div style="font-size:16px;font-weight:700;color:#d97706;">{fkpis.get('pledge_transfer_alerts', 0)} 条</div><div style="font-size:11px;color:var(--muted);">核心代理：{_esc(fkpis.get('top_agency', '-'))}</div></div>
+      {ext_kpi_card}
       {cp_kpi_card}
     </div>
     <div style="font-size:12px;color:var(--muted);margin-bottom:10px;">{_esc(forensics.get('moat_note'))}</div>
@@ -471,7 +483,7 @@ td{{padding:8px 10px;border-bottom:1px solid var(--border);vertical-align:top;}}
 <header class="topbar">
   <div>
     <h1>{_esc(model.get('subject_name'))} · 专利技术组合与 FTO 初筛诊断看板</h1>
-    <div class="sub">逐件检索样本：{len(records)} 条 ｜ 扩展探测（质押/缴费/转让/驳回）：{sum(int(x['count']) for x in (model.get('ext_counts') or []))} 条</div>
+    <div class="sub">逐件检索样本：{len(records)} 条 ｜ {f"扩展探测（质押/缴费/转让/驳回）：{sum(int(x['count']) for x in (model.get('ext_counts') or []))} 条" if ext_on else "基础专利统计与法律状态初筛"}</div>
   </div>
   <div class="actions">
     <button class="btn" id="btnTheme" type="button">切换显示主题</button>

@@ -201,7 +201,7 @@ def _apply_conclusions(
             extra_bits.append(consolidated_limit_note)
         if gate["small_truncated"]:
             lbl, f, t = gate["truncated"][0]
-            gate_txt = f"采样边界提示：{lbl}当前采集 {f}/{t} 条，明细规律按样本观察解读，可按需扩大分页采样范围复核。"
+            gate_txt = f"采样边界提示：{lbl}当前采集 {f}/{t} 条，明细规律按样本观察解读，可按需扩大记录采集范围复核。"
             if "采样边界提示" not in str(caliber.get("limit") or ""):
                 extra_bits.append(gate_txt)
         if extra_bits:
@@ -213,7 +213,10 @@ def _apply_conclusions(
 def _extract_findings(report: Mapping[str, Any]) -> List[Dict[str, Any]]:
     subj = report.get("subject") or {}
     core = report.get("core_analysis") or {}
+    ds_en = (report.get("data_source") or {}).get("enabled_modules") or {}
     f = core.get("patent_forensics") or {}
+    deep_on = bool(f.get("deep_probe_enabled") if "deep_probe_enabled" in f else ds_en.get("deep_probe_enabled", True))
+    ext_on = bool(f.get("extended_enabled") if "extended_enabled" in f else ds_en.get("extended_enabled", True))
     gate = _pagination_gate(report)
     fk = f.get("summary_kpis") or {}
     out: List[Dict[str, Any]] = []
@@ -241,15 +244,20 @@ def _extract_findings(report: Mapping[str, Any]) -> List[Dict[str, Any]]:
             "聚焦核心主营技术领域的有效发明授权专利开展 FTO 自由实施与侵权规避排查",
         ))
 
-    risks = list(f.get("lifecycle_risks") or [])
+    risks = list(f.get("lifecycle_risks") or []) if ext_on else []
     if risks:
         r0 = risks[0]
         conf, cs = _detail_conf(len(core.get("search_records") or []), gate)
+        risk_action = (
+            "复核质押登记当前状态、年费状态及高价值专利转让去向（区分集团内部划转与对外出让）"
+            if deep_on
+            else "复核质押登记当前状态、年费缴纳状态及高价值专利转让登记明细"
+        )
         out.append(_mk(
             "中关注", conf, cs, str(r0.get("category") or "专利生命周期风险"),
             f"识别 {len(risks)} 类权属/生命周期信号，首要：{r0.get('category', '-')}（{r0.get('count', 0)} 条）",
             str(r0.get("detail") or "-"),
-            "复核质押登记当前状态、年费状态及高价值专利转让去向（区分集团内部划转与对外出让）",
+            risk_action,
         ))
 
     ob = f.get("ownership_breakdown") if isinstance(f.get("ownership_breakdown"), Mapping) else {}
@@ -264,7 +272,7 @@ def _extract_findings(report: Mapping[str, Any]) -> List[Dict[str, Any]]:
             "若存在高校或外部共同申请人，并购/合作前须核验排他许可与商业化权益归属",
         ))
 
-    cps = list(f.get("counterparty_matrix") or [])
+    cps = list(f.get("counterparty_matrix") or []) if deep_on else []
     if cps:
         conf, cs = _detail_conf(len(cps), gate, is_deep=True)
         c0 = cps[0]

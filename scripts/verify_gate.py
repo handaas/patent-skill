@@ -34,7 +34,9 @@ _VISIBLE_MCP_RE = re.compile(r"(?:\bMCP\b|[a-z]+(?:-[a-z]+)*-mcp-server)", re.I)
 _VISIBLE_SKILL_META_RE = re.compile(
     r"(?:智能模式识别|当前自动启用|自动路由依据|识别依据：自动识别"
     r"|\b[a-z]+(?:-[a-z]+)+-skill\b|本\s*Skill|专项\s*Skill"
-    r"|--max-pages|--deep-probe|--sweep-top|china-geo\.json|无外链\s*CDN|回归审查工具)",
+    r"|--max-pages|--deep-probe|--sweep-top|china-geo\.json|无外链\s*CDN|回归审查工具"
+    r"|公开接口(?:返回|不返回|不覆盖|原始)|接口返回|上游接口|未调用[^\n，。；]{0,16}接口"
+    r"|扩展接口|静态接口记录|登记接口返回|名录接口)",
     re.I,
 )
 
@@ -110,10 +112,203 @@ def _find_visible_tier_leaks(text: str) -> List[str]:
     return _find_matches(_VISIBLE_TIER_LEAK_RE, text)
 
 
+_DRY_BODY_BADGE_RE = re.compile(
+    r"(?:【样例(?:演练)?[^】]*】|[（(]样例(?:演练|数据)?\d*[）)]|[（(]离线样例[^）)]*[）)]|\[样例\])"
+)
+
+_DISABLED_DEEP_PHRASES = (
+    "直接控股子公司（100%持股）",
+    "核查工商与股权记录",
+    "区分集团内部划转与对外出让",
+    "内部集团归属与外部商业化区分",
+    "共研与受让方穿透",
+    "专利构成与权属核查",
+    "权属交易对手核查",
+    "已核查权属/流转交易对手",
+    "关联研发/受让/质权对手方",
+    "高频对手方名称",
+    "交易对手方及股权关联",
+    "工商四级股权核验证据链",
+    "股权与工商证据链",
+    "股权、实控人及高管关联依据",
+    "专利交易/共研相对方核查",
+    "交易对手工商股权穿透记录",
+)
+
+_DISABLED_EXT_PHRASES = (
+    "质押、转让、年费与驳回",
+    "质押 / 转让 / 驳回信号",
+    "专利质押登记线索",
+    "专利缴费明细线索",
+    "专利转让流转线索",
+    "专利驳回失效线索",
+    "专利质押与转让动态",
+    "驳回率与年费维持",
+    "年费滞纳宽限期与复审倒计时",
+    "专利年费续期与逾期预警",
+    "驳回复审与失效终止",
+    "质押、转让与驳回记录数",
+    "扩展探测（质押/缴费/转让/驳回）",
+    "三、质押、年费、转让和驳回记录",
+    "四、专利法律状态、年费及质押登记",
+    "专利质押融资",
+    "专利权属转让",
+    "驳回或未缴年费失效",
+    "专利转让与许可备案",
+    "专利权质押登记",
+    "复核质押登记当前状态",
+)
+
+
 def _strip_html_for_text(html_txt: str) -> str:
     cleaned = re.sub(r"<script\b[^>]*>.*?</script>", " ", html_txt, flags=re.S | re.I)
     cleaned = re.sub(r"<style\b[^>]*>.*?</style>", " ", cleaned, flags=re.S | re.I)
-    return re.sub(r"<[^>]+>", " ", cleaned)
+    return unescape(re.sub(r"<[^>]+>", " ", cleaned))
+
+
+def _mask_raw_patent_titles(text: str, data: Dict[str, Any]) -> str:
+    """Mask verbatim upstream patent titles and raw CNIPA legal-status strings before disabled-module scans."""
+    if not text or not data:
+        return text
+    core = data.get("core_analysis") or {}
+    tokens: set[str] = set()
+    for list_key in ("search_records", "pledge_records", "fee_records", "transfer_records", "rejection_records"):
+        for row in (core.get(list_key) or []):
+            if isinstance(row, dict):
+                for fld in ("专利名称", "patentName", "法律状态", "calPatentLegalStatus"):
+                    v = row.get(fld)
+                    if isinstance(v, str) and len(v.strip()) >= 4:
+                        tokens.add(v.strip())
+    for row in (core.get("status_stat") or []):
+        if isinstance(row, dict):
+            v = row.get("名称/类型/状态/年份")
+            if isinstance(v, str) and len(v.strip()) >= 4:
+                tokens.add(v.strip())
+    ia = core.get("ip_audit") or {}
+    if isinstance(ia, dict):
+        for sub_k in ("fee_audit", "transfer_audit", "rejection_audit", "pledge_audit"):
+            for row in ((ia.get(sub_k) or {}).get("records") or []):
+                if isinstance(row, dict):
+                    for fld in ("专利名称", "法律状态"):
+                        v = row.get(fld)
+                        if isinstance(v, str) and len(v.strip()) >= 4:
+                            tokens.add(v.strip())
+    masked = text
+    for tok in sorted(tokens, key=len, reverse=True):
+        if tok in masked:
+            masked = masked.replace(tok, " ")
+    return masked
+
+
+def _scan_obj_for_dry_badges(obj: Any, path: str, out: List[str]) -> None:
+    if len(out) >= 6:
+        return
+    if isinstance(obj, str):
+        hits = _find_matches(_DRY_BODY_BADGE_RE, obj)
+        if hits:
+            out.append(f"data.json({path})混入样例徽章：{'；'.join(hits)}")
+    elif isinstance(obj, list):
+        for idx, item in enumerate(obj):
+            _scan_obj_for_dry_badges(item, f"{path}[{idx}]", out)
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            if k in ("data_scope", "match_type", "banner"):
+                continue
+            _scan_obj_for_dry_badges(v, f"{path}.{k}", out)
+
+
+def _check_module_switch_and_sample_hygiene(
+    data: Dict[str, Any],
+    *,
+    scenario_mode: str,
+    deep_enabled: bool,
+    extended_enabled: bool,
+    html_text: str,
+    docx_text: str,
+    xlsx_text: str,
+    xlsx_sheets: List[str],
+    errors: List[str],
+    checks: Dict[str, Any],
+) -> None:
+    """Enforce dry-run sample-vs-fact separation and zero disabled-module residue across all deliverables."""
+    switch_errs: List[str] = []
+    sample_errs: List[str] = []
+    core = data.get("core_analysis") or {}
+    pf = core.get("patent_forensics") if isinstance(core.get("patent_forensics"), dict) else {}
+    fto = core.get("patent_fto") if isinstance(core.get("patent_fto"), dict) else {}
+    ia = core.get("ip_audit") if isinstance(core.get("ip_audit"), dict) else {}
+    ds = data.get("data_source") or {}
+
+    # 1. Sample-vs-fact separation (enforced even when dry_run=True!)
+    for root_k in ("core_analysis", "executive_summary", "insights", "data_insights"):
+        if root_k in data:
+            _scan_obj_for_dry_badges(data.get(root_k), root_k, sample_errs)
+    if isinstance(ds.get("data_hygiene"), dict):
+        _scan_obj_for_dry_badges(ds.get("data_hygiene"), "data_source.data_hygiene", sample_errs)
+
+    for label, txt in (("HTML 看板", html_text), ("Word 专报", docx_text), ("Excel 台账", xlsx_text)):
+        if txt:
+            hits = _find_matches(_DRY_BODY_BADGE_RE, txt)
+            if hits:
+                sample_errs.append(f"{label} 正文/表格残留演练样例徽章：{'；'.join(hits)}")
+
+    # 2. Disabled-module zero-residue enforcement
+    data_prose = json.dumps(
+        {
+            "executive_summary": data.get("executive_summary"),
+            "insights": data.get("insights"),
+            "data_insights": data.get("data_insights"),
+            "synthesized_conclusions": pf.get("synthesized_conclusions"),
+            "methodology": pf.get("methodology"),
+        },
+        ensure_ascii=False,
+    )
+
+    if scenario_mode in ("enterprise", "ip_audit") and not deep_enabled:
+        if pf.get("counterparty_matrix"):
+            switch_errs.append("data.json 已关闭深度关联核查但 patent_forensics.counterparty_matrix 非空")
+        ta = ia.get("transfer_audit") if isinstance(ia.get("transfer_audit"), dict) else {}
+        if ta.get("counterparty_matrix"):
+            switch_errs.append("data.json 已关闭深度关联核查但 ip_audit.transfer_audit.counterparty_matrix 非空")
+        if scenario_mode == "enterprise" and "专利构成与权属核查" in xlsx_sheets:
+            switch_errs.append("Excel 已关闭深度关联核查但仍输出「专利构成与权属核查」工作表")
+        dp_data_hits = [p for p in _DISABLED_DEEP_PHRASES if p in data_prose]
+        if dp_data_hits:
+            switch_errs.append(f"data.json 已关闭深度关联核查但残留文案：{'、'.join(dp_data_hits[:5])}")
+        for label, raw_txt in (("HTML 看板", html_text), ("Word 专报", docx_text), ("Excel 台账", xlsx_text)):
+            if not raw_txt:
+                continue
+            masked_txt = _mask_raw_patent_titles(raw_txt, data)
+            hits = [p for p in _DISABLED_DEEP_PHRASES if p in masked_txt]
+            if hits:
+                switch_errs.append(f"{label} 已关闭深度关联核查但残留内容：{'、'.join(hits[:5])}")
+
+    if scenario_mode == "enterprise" and not extended_enabled:
+        non_empty_ext = [k for k in ("pledge_records", "fee_records", "transfer_records", "rejection_records") if core.get(k)]
+        if non_empty_ext:
+            switch_errs.append(f"data.json 已关闭扩展模块但仍残留扩展明细：{'、'.join(non_empty_ext)}")
+        if pf.get("lifecycle_risks"):
+            switch_errs.append("data.json 已关闭扩展模块但 patent_forensics.lifecycle_risks 非空")
+        if fto.get("ext_counts"):
+            switch_errs.append("data.json 已关闭扩展模块但 patent_fto.ext_counts 非空")
+        if "质押、转让、年费与驳回" in xlsx_sheets:
+            switch_errs.append("Excel 已关闭扩展模块但仍输出「质押、转让、年费与驳回」工作表")
+        ext_data_hits = [p for p in _DISABLED_EXT_PHRASES if p in data_prose]
+        if ext_data_hits:
+            switch_errs.append(f"data.json 已关闭扩展模块但残留文案：{'、'.join(ext_data_hits[:5])}")
+        for label, raw_txt in (("HTML 看板", html_text), ("Word 专报", docx_text), ("Excel 台账", xlsx_text)):
+            if not raw_txt:
+                continue
+            masked_txt = _mask_raw_patent_titles(raw_txt, data)
+            hits = [p for p in _DISABLED_EXT_PHRASES if p in masked_txt]
+            if hits:
+                switch_errs.append(f"{label} 已关闭扩展模块但残留内容：{'、'.join(hits[:5])}")
+
+    checks["module_switch_hygiene_ok"] = len(switch_errs) == 0
+    checks["sample_fact_separation_ok"] = len(sample_errs) == 0
+    for err in switch_errs + sample_errs:
+        if err not in errors:
+            errors.append(err)
 
 
 def _resolve_mode_from_data(data: Dict[str, Any]) -> str:
@@ -310,6 +505,8 @@ def verify_directory(out_dir: pathlib.Path, *, require_ai_insights: bool = False
 
     data: Dict[str, Any] = {}
     scenario_mode = "enterprise"
+    deep_enabled = True
+    extended_enabled = True
     if not data_json.is_file():
         errors.append("缺少 V3 必需交付物：data.json")
     else:
@@ -320,9 +517,24 @@ def verify_directory(out_dir: pathlib.Path, *, require_ai_insights: bool = False
 
     if data:
         ds = data.get("data_source") or {}
+        core = data.get("core_analysis") or {}
+        pf = core.get("patent_forensics") if isinstance(core.get("patent_forensics"), dict) else {}
+        en = ds.get("enabled_modules") if isinstance(ds.get("enabled_modules"), dict) else {}
         scenario_mode = _resolve_mode_from_data(data)
+        deep_enabled = bool(
+            pf.get("deep_probe_enabled")
+            if "deep_probe_enabled" in pf
+            else en.get("deep_probe_enabled", scenario_mode != "topic_landscape")
+        )
+        extended_enabled = bool(
+            pf.get("extended_enabled")
+            if "extended_enabled" in pf
+            else en.get("extended_enabled", True)
+        )
         checks["schema_version"] = data.get("schema_version") or "v3"
         checks["scenario_mode"] = scenario_mode
+        checks["deep_probe_enabled"] = deep_enabled
+        checks["extended_enabled"] = extended_enabled
         checks["ai_insights_applied"] = bool(ds.get("ai_insights_applied"))
         if require_ai_insights and not checks["ai_insights_applied"]:
             errors.append("未检测到宿主 AI 深度研判注入（ai_insights_applied=false）")
@@ -447,12 +659,15 @@ def verify_directory(out_dir: pathlib.Path, *, require_ai_insights: bool = False
         _check_html_js_syntax(txt, errors, checks)
 
     # 4. Validate Excel (.xlsx)
+    x_joined = ""
+    xlsx_sheets: List[str] = []
     if xlsx_file and xlsx_file.is_file():
         try:
             import openpyxl
             wb = openpyxl.load_workbook(xlsx_file)
+            xlsx_sheets = list(wb.sheetnames)
             checks["excel_sheets"] = len(wb.sheetnames)
-            checks["excel_sheetnames"] = list(wb.sheetnames)
+            checks["excel_sheetnames"] = xlsx_sheets
             if len(wb.sheetnames) < 2:
                 errors.append("Excel 工作表数量过少")
             if scenario_mode == "ip_audit" and "年费预警与失效专利清单" not in wb.sheetnames:
@@ -544,6 +759,19 @@ def verify_directory(out_dir: pathlib.Path, *, require_ai_insights: bool = False
             data,
             docx_text=docx_joined,
             html_text=html_visible,
+            errors=errors,
+            checks=checks,
+        )
+    if data:
+        _check_module_switch_and_sample_hygiene(
+            data,
+            scenario_mode=scenario_mode,
+            deep_enabled=deep_enabled,
+            extended_enabled=extended_enabled,
+            html_text=html_visible,
+            docx_text=docx_joined,
+            xlsx_text=x_joined,
+            xlsx_sheets=xlsx_sheets,
             errors=errors,
             checks=checks,
         )

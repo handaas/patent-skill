@@ -144,8 +144,10 @@ _SCENES = {
 
 _UNITS = {
     "办公地址总数": "处",
+    "覆盖城市数": "个",
     "本次岗位样本数": "条",
     "门店总数(汇总)": "家",
+    "旗下品牌数": "个",
     "线下门店检索结果": "条",
     "母体拟建项目总量": "项",
     "买方招标样本数": "条",
@@ -175,8 +177,16 @@ def _mapping(value: object) -> Mapping:
     return value if isinstance(value, Mapping) else {}
 
 
+def _enabled_modules(payload: Mapping) -> Mapping:
+    ds = _mapping(payload.get("data_source"))
+    return _mapping(ds.get("enabled_modules"))
+
+
 def _augment(payload: Mapping, scene: int, facts: dict[str, str]) -> None:
     core = _mapping(payload.get("core_analysis"))
+    en = _enabled_modules(payload)
+    deep_on = bool(en.get("deep_probe_enabled", True))
+    ext_on = bool(en.get("extended_enabled", True))
     sources: tuple[tuple[str, str, str], ...]
     if scene == 3:
         raw = _mapping(_mapping(core.get("bidding_opportunities")).get("kpis"))
@@ -184,6 +194,7 @@ def _augment(payload: Mapping, scene: int, facts: dict[str, str]) -> None:
             ("planned_count", "拟建项目样本", "项"), ("active_purchase_count", "在期直采样本", "条"),
             ("notice_count", "参与公告样本", "条"), ("purchase_count", "采购公告样本", "条"),
             ("valid_potential_count", "可参考的复购线索", "条"),
+            ("buyer_count", "样本采购方", "家"), ("region_count", "覆盖省区", "类"),
         )
     elif scene in {5, 8}:
         rows = core.get("building_overview")
@@ -197,15 +208,23 @@ def _augment(payload: Mapping, scene: int, facts: dict[str, str]) -> None:
         facts["实际办公入驻"] = _plain(_mapping(rows[0]).get("实际办公入驻"), "家")
         return
     elif scene == 7:
+        bf = _mapping(core.get("building_forensics"))
+        aff_on = en.get("affiliate_expand_enabled", bf.get("affiliate_expand_enabled", deep_on))
+        if not aff_on:
+            return
         raw = _mapping(core.get("affiliate_expansion"))
         sources = (("added_office_records", "全资子公司新增办公地址", "处"),)
     elif scene == 34:
+        if not ext_on:
+            return
         raw = _mapping(_mapping(core.get("channel_forensics")).get("summary_kpis"))
         sources = (
             ("customer_count", "下游样本", "家"), ("supplier_count", "上游样本", "家"),
             ("dual_role_count", "双重身份样本", "家"), ("repeat_partner_count", "重复合作企业", "家"),
-            ("probed_counterparties", "已核查往来方", "家"), ("customer_top5_share", "前五客户金额占比", ""),
+            ("customer_top5_share", "前五客户金额占比", ""),
         )
+        if deep_on:
+            sources += (("probed_counterparties", "已核查往来方", "家"),)
     elif scene == 68:
         raw = _mapping(_mapping(core.get("supply_chain_audit")).get("kpis"))
         sources = (("supplier_total", "合作餐饮供应商总数", "家"),
@@ -266,7 +285,72 @@ def brief(payload: Mapping, scene: int) -> tuple[str, list[tuple[str, str]]]:
     if recipe is None:
         return "", []
     _augment(payload, scene, facts)
-    keys, template, figures = recipe
+    en = _enabled_modules(payload)
+    core = _mapping(payload.get("core_analysis"))
+    deep_on = bool(en.get("deep_probe_enabled", True))
+    ext_on = bool(en.get("extended_enabled", True))
+    if scene == 3:
+        bo = _mapping(core.get("bidding_opportunities"))
+        b_en = _mapping(bo.get("enabled_modules")) or en
+        pot_on = bool(b_en.get("potential_enabled", b_en.get("opportunities_enabled", True)))
+        pur_on = bool(b_en.get("purchase_enabled", b_en.get("opportunities_enabled", True)))
+        if pot_on and not pur_on:
+            keys = ("拟建项目样本", "可参考的复购线索")
+            template = "本次查到 {0}拟建项目，可参考的复购线索为 {1}。项目跟进可先核对拟建进度和历次采购间隔。"
+            figures = (("参与公告样本", "参与公告样本", ""), ("可参考的复购线索", "可参考的复购线索", ""),
+                       ("样本采购方", "样本采购方", ""))
+        elif pur_on and not pot_on:
+            keys = ("拟建项目样本", "在期直采样本")
+            template = "本次查到 {0}拟建项目，仍在公告有效期内的直采线索为 {1}。项目跟进可先核对拟建进度和公告截止时间。"
+            figures = (("参与公告样本", "参与公告样本", ""), ("采购公告样本", "采购公告样本", ""),
+                       ("样本采购方", "样本采购方", ""))
+        elif not pot_on and not pur_on:
+            if facts.get("拟建项目样本") and not str(facts.get("拟建项目样本")).startswith("0 "):
+                keys = ("参与公告样本", "拟建项目样本")
+                template = "本次归集 {0}公开招投标公告与 {1}拟建项目。项目核对可先区分企业招标与中标角色，再结合公告正文确认进度。"
+            else:
+                keys = ("参与公告样本", "样本采购方")
+                template = "本次归集 {0}公开招投标公告，涉及 {1}采购单位。项目核对可先区分企业招标与中标角色，再结合公告正文确认进度。"
+            figures = (("参与公告样本", "参与公告样本", ""), ("样本采购方", "样本采购方", ""),
+                       ("覆盖省区", "覆盖省区", ""))
+        else:
+            keys, template, figures = recipe
+    elif scene == 7 and (
+        en.get("affiliate_expand_enabled", _mapping(core.get("building_forensics")).get("affiliate_expand_enabled", deep_on)) is False
+        or not facts.get("全资子公司新增办公地址")
+    ):
+        keys = ("办公地址总数", "覆盖城市数")
+        template = "控股主体名下有 {0}办公地址，覆盖 {1}。各地办公地址与楼宇归属分列于明细表中。"
+        figures = (("覆盖城市数", "控股主体覆盖城市", "个"), ("明确ID关联楼宇数", "控股主体已关联楼宇", "栋"))
+    elif scene == 8 and (en.get("deep_probe_enabled", _mapping(core.get("building_forensics")).get("deep_probe_enabled", True)) is False):
+        keys, template, base_figs = recipe
+        figures = tuple(f for f in base_figs if f[0] != "驻楼租户风控与标讯核查")
+    elif scene == 29 and not deep_on:
+        keys, template, base_figs = recipe
+        figures = tuple(f for f in base_figs if f[0] != "重点展商招采命中")
+    elif scene == 34:
+        if not ext_on:
+            keys = ("注册资本同行排名", "营收同行排名")
+            template = "目标企业注册资本同行排名为 {0}，营收同行排名为 {1}。可结合同行区间核对经营体量。"
+            figures = (("注册资本区间", "注册资本区间", ""), ("营收区间", "营收区间", ""))
+        else:
+            keys, template, base_figs = recipe
+            figures = tuple(f for f in base_figs if deep_on or f[0] != "已核查往来方")
+    elif scene == 64:
+        ss_on = en.get("social_security_enabled", True)
+        keys, template, figures = recipe
+        if ss_on is False:
+            keys = ("当前在招人数", "清洗有效在招样本")
+            template = "公开在招人数为 {0}，本次纳入分析的有效岗位样本为 {1}。薪酬与岗位分布按公开在招明细统计。"
+            figures = tuple(f for f in figures if f[0] != "母公司年报参保")
+        if not deep_on:
+            figures = tuple(f for f in figures if f[0] != "近12月新增被执行")
+    elif scene == 66 and (not ext_on or not facts.get("线下门店检索结果")):
+        keys = ("门店总数(汇总)", "旗下品牌数")
+        template = "旗下 {1}品牌门店数合计 {0}，未经跨品牌去重。城市分布按公开披露的品牌门店统计呈现。"
+        figures = recipe[2]
+    else:
+        keys, template, figures = recipe
     values = [facts.get(key, "") for key in keys]
     observation = template.format(*values) if all(values) else ""
     if scene == 69 and not observation and facts.get("去重下游企业样本"):

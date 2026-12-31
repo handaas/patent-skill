@@ -45,17 +45,38 @@ def build_patent_fto_model(payload: Mapping[str, Any], *, dry_run: bool = False)
     ipc_dist = [dict(r) for r in (core.get("ipc_dist") or []) if isinstance(r, Mapping)]
     topic_stats = dict(core.get("topic_stats") or {}) if isinstance(core.get("topic_stats"), Mapping) else {}
 
-    pledge_records = [dict(r) for r in (core.get("pledge_records") or []) if isinstance(r, Mapping)]
-    fee_records = [dict(r) for r in (core.get("fee_records") or []) if isinstance(r, Mapping)]
-    transfer_records = [dict(r) for r in (core.get("transfer_records") or []) if isinstance(r, Mapping)]
-    rejection_records = [dict(r) for r in (core.get("rejection_records") or []) if isinstance(r, Mapping)]
+    ds_en = ((payload.get("data_source") or {}).get("enabled_modules") or {}) if isinstance(payload.get("data_source"), Mapping) else {}
+    ext_on = bool(ds_en.get("extended_enabled", True))
+    pledge_records = [dict(r) for r in (core.get("pledge_records") or []) if isinstance(r, Mapping)] if ext_on else []
+    fee_records = [dict(r) for r in (core.get("fee_records") or []) if isinstance(r, Mapping)] if ext_on else []
+    transfer_records = [dict(r) for r in (core.get("transfer_records") or []) if isinstance(r, Mapping)] if ext_on else []
+    rejection_records = [dict(r) for r in (core.get("rejection_records") or []) if isinstance(r, Mapping)] if ext_on else []
 
-    disclaimer = (
-        "本技术领域全景与 FTO 初筛清单基于公开专利检索样本汇总申请人格局、类型结构、法律状态与 IPC 技术分支，"
-        "供研发立项与自由实施风险初筛参考，不构成正式法律意见书；核心阻断专利仍须逐件比对权利要求书。"
-        if is_topic
-        else "本清单与诊断看板仅作公开专利存量、法律状态及质押/缴费/转让/驳回线索初筛，不构成正式 FTO（自由实施）法律意见书；"
-             "授权存量与申请存量口径对应不同申请批次，不直接相除推算“授权率/通过率”。"
+    if is_topic:
+        disclaimer = (
+            "本技术领域全景与 FTO 初筛清单基于公开专利检索样本汇总申请人格局、类型结构、法律状态与 IPC 技术分支，"
+            "供研发立项与自由实施风险初筛参考，不构成正式法律意见书；核心阻断专利仍须逐件比对权利要求书。"
+        )
+    elif ext_on:
+        disclaimer = (
+            "本清单与诊断看板仅作公开专利存量、法律状态及质押/缴费/转让/驳回线索初筛，不构成正式 FTO（自由实施）法律意见书；"
+            "授权存量与申请存量口径对应不同申请批次，不直接相除推算“授权率/通过率”。"
+        )
+    else:
+        disclaimer = (
+            "本清单与诊断看板仅作公开专利存量、类型分布及法律状态初筛，不构成正式 FTO（自由实施）法律意见书；"
+            "授权存量与申请存量口径对应不同申请批次，不直接相除推算“授权率/通过率”。"
+        )
+
+    ext_counts = (
+        [
+            {"dimension": "专利质押登记线索", "count": len(pledge_records)},
+            {"dimension": "专利缴费明细线索", "count": len(fee_records)},
+            {"dimension": "专利转让流转线索", "count": len(transfer_records)},
+            {"dimension": "专利驳回失效线索", "count": len(rejection_records)},
+        ]
+        if ext_on
+        else []
     )
 
     return {
@@ -63,6 +84,7 @@ def build_patent_fto_model(payload: Mapping[str, Any], *, dry_run: bool = False)
         "topic": _s(subj.get("topic") or canon),
         "subject_name": canon,
         "dry_run": dry_run,
+        "extended_enabled": ext_on,
         "requires_confirmation": requires_confirm,
         "generated_at": _s((payload.get("data_source") or {}).get("generated_at"), dt.datetime.now().strftime("%Y-%m-%d %H:%M")),
         "fto_disclaimer": disclaimer,
@@ -81,10 +103,5 @@ def build_patent_fto_model(payload: Mapping[str, Any], *, dry_run: bool = False)
         "fee_records": fee_records,
         "transfer_records": transfer_records,
         "rejection_records": rejection_records,
-        "ext_counts": [
-            {"dimension": "专利质押登记线索", "count": len(pledge_records)},
-            {"dimension": "专利缴费明细线索", "count": len(fee_records)},
-            {"dimension": "专利转让流转线索", "count": len(transfer_records)},
-            {"dimension": "专利驳回失效线索", "count": len(rejection_records)},
-        ],
+        "ext_counts": ext_counts,
     }
